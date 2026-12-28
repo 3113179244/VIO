@@ -1,65 +1,133 @@
-cmake_minimum_required(VERSION 3.10) 
-project(vio) 
+cmake_minimum_required(VERSION 3.16)
 
+project(VIO)
+
+# --------------------------------------------------
+# C++ Configuration
+# --------------------------------------------------
 set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON) 
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(Eigen3 REQUIRED) 
+set(CMAKE_BUILD_TYPE Release)
 
-# 寻找 OpenCV 库（前端光流与图像处理所需）
+# --------------------------------------------------
+# Find Dependencies
+# --------------------------------------------------
 find_package(OpenCV REQUIRED)
-
-# 寻找 Ceres 优化库（后端非线性优化所需）
+find_package(Eigen3 REQUIRED)
 find_package(Ceres REQUIRED)
+find_package(Threads REQUIRED)
 
-# 寻找 Pangolin 库（3D 交互式可视化所需）
-find_package(Pangolin REQUIRED)
+# Pangolin: 兼容不同版本的 CMake 包
+find_package(Pangolin QUIET CONFIG)
 
-find_package(Sophus REQUIRED)
+if(NOT Pangolin_FOUND)
+    find_package(pangolin CONFIG REQUIRED)
+endif()
+
+# --------------------------------------------------
+# Pangolin Target
+# --------------------------------------------------
+if(TARGET Pangolin::pangolin)
+    set(PANGOLIN_LIBRARIES Pangolin::pangolin)
+elseif(TARGET pangolin::pangolin)
+    set(PANGOLIN_LIBRARIES pangolin::pangolin)
+elseif(TARGET pangolin)
+    set(PANGOLIN_LIBRARIES pangolin)
+else()
+    set(PANGOLIN_LIBRARIES ${Pangolin_LIBRARIES})
+endif()
+
+# --------------------------------------------------
+# Include Directories
+# --------------------------------------------------
 include_directories(
-    ${CMAKE_CURRENT_SOURCE_DIR}/include 
-    ${EIGEN3_INCLUDE_DIR} 
+    ${PROJECT_SOURCE_DIR}/include
     ${OpenCV_INCLUDE_DIRS}
-    ${CERES_INCLUDE_DIRS}
-    ${PANGOLIN_INCLUDE_DIRS}
-    ${Sophus_INCLUDE_DIRS}
+    ${Pangolin_INCLUDE_DIRS}
 )
 
-add_library(${PROJECT_NAME}_lib STATIC
+# --------------------------------------------------
+# VIO Core Library
+# --------------------------------------------------
+add_library(vio_core
+    src/System.cpp
+    src/Parameters.cpp
 
-    # ==== 视觉前端模块 (Front-end) ====
-    src/feature_tracker.cpp    # 负责处理图像、提取 KLT 角点并使用光流法跨帧追踪特征点
+    # Feature Tracking
+    src/FeatureTracker.cpp
+    src/FeatureManager.cpp
+    src/Frame.cpp
 
-    # ==== 惯性数据预处理 (IMU Pre-integration) ====
-    src/imu_factor.cpp         # 负责两帧图像间的IMU数据预积分、计算雅可比矩阵、协方差及Ceres残差定义
+    # IMU
+    src/IMUPreintegration.cpp
+    src/IMUFactor.cpp
 
-    # ==== 数据管理与时间戳同步 (Data Hub) ====
-    src/data_manager.cpp       # 负责线程安全的 IMU/图像 队列管理，并替代 ROS 实现高低频数据的时间戳对齐
+    # Visual Optimization
+    src/ProjectionFactor.cpp
+    src/Estimator.cpp
 
-    # ==== 后端优化估计器 (Back-end Estimator) ====
-    src/estimator.cpp          # VIO的主大脑，负责管理滑动窗口、构建并求解 Ceres 非线性优化问题（融合视觉与IMU）
+    # Initialization
+    src/Initializer.cpp
 
-    # ==== 系统在线初始化模块 (Initialization) ====
-    src/initial_sfm.cpp        # 负责在没有尺度时，通过纯视觉特征点建立局部三维点云和滑窗内相机轨迹 (SfM)
+    # Marginalization
+    src/MarginalizationFactor.cpp
+    src/MarginalizationInfo.cpp
 
-    src/initial_alignment.cpp  # 负责将纯视觉 SfM 轨迹与 IMU 预积分对齐，求解系统绝对尺度、初始速度和重力方向
+    # Utility
+    src/Utility.cpp
 
-    # ==== 配置参数与通用工具 (System Utilities) ====
-    src/parameters.cpp         # 负责使用 OpenCV 的 FileStorage 解析 yaml 配置文件，加载系统全局硬件及算法参数
-    
-    src/utility.cpp            # 负责存放通用的数学与坐标转换函数（如四元数、旋转矩阵、李代数、时间戳转换等）
-
-    # ==== 3.D 交互可视化模块 (Visualization) ====
-    src/viewer.cpp             # 负责启动独立绘图线程，利用 Pangolin 库实时绘制相机运动轨迹和三维地图点云
+    # Visualization
+    src/Viewer.cpp
+    src/MapDrawer.cpp
+    src/FrameDrawer.cpp
 )
 
-add_executable(main src/main.cpp) 
-
-target_link_libraries(main 
-    ${PROJECT_NAME}_lib
-    pthread 
+target_link_libraries(vio_core
+    PUBLIC
     ${OpenCV_LIBS}
-    ${CERES_LIBRARIES}
+    Eigen3::Eigen
+    Ceres::ceres
     ${PANGOLIN_LIBRARIES}
-    Sophus::Sophus
+    Threads::Threads
 )
+
+# --------------------------------------------------
+# Main Executable
+# --------------------------------------------------
+add_executable(VIO
+    src/main.cpp
+)
+
+target_link_libraries(VIO
+    PRIVATE
+    vio_core
+)
+
+# --------------------------------------------------
+# Output Directories
+# --------------------------------------------------
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY
+    ${PROJECT_SOURCE_DIR}/bin
+)
+
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY
+    ${PROJECT_SOURCE_DIR}/lib
+)
+
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY
+    ${PROJECT_SOURCE_DIR}/lib
+)
+
+# --------------------------------------------------
+# Compile Options
+# --------------------------------------------------
+target_compile_options(vio_core PRIVATE
+    -Wall
+    -Wextra
+)
+
+message(STATUS "OpenCV: ${OpenCV_VERSION}")
+message(STATUS "VIO C++ Standard: ${CMAKE_CXX_STANDARD}")
+message(STATUS "VIO Configuration Completed")
