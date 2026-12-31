@@ -14,7 +14,8 @@
 #include <QStatusBar>
 #include <QToolButton>
 #include <QVBoxLayout>
-
+#include <QDebug>
+#include <QSplitter>
 namespace vio_ui {
 
 namespace {
@@ -41,7 +42,7 @@ MainWindow::MainWindow(std::shared_ptr<VisualDataBridge> bridge,
     : QMainWindow(parent),
       m_bridge(std::move(bridge)) {
     setWindowTitle(QStringLiteral("VIO Visualizer - Mono-IMU"));
-    resize(1380, 820);
+    resize(2034, 1181); 
 
     applyLightTheme();
     setupUi();
@@ -154,7 +155,7 @@ void MainWindow::setupUi() {
     auto* imgLayout = new QVBoxLayout(imgGroup);
     imgLayout->setContentsMargins(4, 4, 4, 4);
     m_imageWidget = new ImageViewWidget(imgGroup);
-    m_imageWidget->setMinimumHeight(210);
+    m_imageWidget->setMinimumHeight(512);
     imgLayout->addWidget(m_imageWidget);
     leftLayout->addWidget(imgGroup, 0);
 
@@ -280,7 +281,7 @@ void MainWindow::setupUi() {
     splitter->addWidget(m_mapWidget);
     splitter->setStretchFactor(0, 1);
     splitter->setStretchFactor(1, 3);
-    splitter->setSizes({410, 970});
+    splitter->setSizes({560, 1474});
     setCentralWidget(splitter);
 
     m_modeLabel = new QLabel(QStringLiteral("MODE: MONO-IMU"), this);
