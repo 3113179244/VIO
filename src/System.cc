@@ -2,35 +2,52 @@
 
 #include <iostream>
 
+// 当前为桩实现（Stub），用于在未接入完整 SLAM 后端时联调编译与 UI 流程
 System::System(const std::string &strVocFile,
                const std::string &strSettingsFile,
                const eSensor sensor,
-               bool bUseViewer)
+               const int initFr,
+               const std::string &strSequence)
+    : mSensor(sensor),
+      mStrVocabularyFilePath(strVocFile)
 {
-    (void)strVocFile;
     (void)strSettingsFile;
-    (void)sensor;
-    (void)bUseViewer;
+    (void)initFr;
+    (void)strSequence;
     std::cout << "[Stub] System initialized." << std::endl;
 }
 
-float System::GetImageScale() const
+System::~System()
 {
-    // 返回 1.0f 避免 main.cc 中 cv::resize 收到 0 尺寸
+    Shutdown();
+}
+
+// 桩实现默认不缩放输入图像
+float System::GetImageScale()
+{
     return 1.0f;
 }
 
-void System::TrackMonocular(const cv::Mat &im,
-                            double timestamp,
-                            const std::vector<IMU::Point> &vImuMeas)
+// 桩实现直接返回单位位姿
+Sophus::SE3f System::TrackMonocular(const cv::Mat &im,
+                                    const double &timestamp,
+                                    const std::vector<IMU::Point> &vImuMeas,
+                                    std::string filename)
 {
     (void)im;
     (void)timestamp;
     (void)vImuMeas;
+    (void)filename;
+    return Sophus::SE3f();
 }
 
+// 幂等关闭，避免重复打印或重复释放
 void System::Shutdown()
 {
+    if (mbShutDown)
+        return;
+
+    mbShutDown = true;
     std::cout << "[Stub] System shutdown." << std::endl;
 }
 
