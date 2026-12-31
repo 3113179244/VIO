@@ -6,9 +6,7 @@
 #include <Eigen/Core>
 #include <opencv2/core.hpp>
 
-#include "VisualDataBridge.h"
-
-namespace vio_ui {
+#include "ViewerData.h"
 
 class VioAdapter {
 public:
@@ -35,5 +33,3 @@ public:
 private:
     std::shared_ptr<VisualDataBridge> m_bridge;
 };
-
-}  // namespace vio_ui

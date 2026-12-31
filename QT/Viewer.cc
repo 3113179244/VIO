@@ -1,4 +1,4 @@
-#include "MainWindow.h"
+#include "Viewer.h"
 
 #include <cmath>
 
@@ -15,44 +15,48 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QDebug>
-#include <QSplitter>
-namespace vio_ui {
 
-namespace {
-constexpr float kRadToDeg = 57.29577951308232f;
+static constexpr float kRadToDeg = 57.29577951308232f;
 
-QString badgeStyleForState(TrackingState state) {
+static QString badgeStyleForState(TrackingState state)
+{
     QString bg = "#64748b";
-    if (state == TrackingState::OK || state == TrackingState::OKKlt) {
+    if (state == TrackingState::OK || state == TrackingState::OKKlt)
+    {
         bg = "#16a34a";
-    } else if (state == TrackingState::RecentlyLost) {
+    }
+    else if (state == TrackingState::RecentlyLost)
+    {
         bg = "#d97706";
-    } else if (state == TrackingState::Lost) {
+    }
+    else if (state == TrackingState::Lost)
+    {
         bg = "#dc2626";
     }
     return QString(
-        "QLabel { background-color: %1; color: #ffffff; font-weight: bold;"
-        " border-radius: 4px; padding: 6px 10px; font-size: 13px; }").arg(bg);
+               "QLabel { background-color: %1; color: #ffffff; font-weight: bold;"
+               " border-radius: 4px; padding: 6px 10px; font-size: 13px; }")
+        .arg(bg);
 }
 
-}  // namespace
-
 MainWindow::MainWindow(std::shared_ptr<VisualDataBridge> bridge,
-                       QWidget* parent)
+                       QWidget *parent)
     : QMainWindow(parent),
-      m_bridge(std::move(bridge)) {
+      m_bridge(std::move(bridge))
+{
     setWindowTitle(QStringLiteral("VIO Visualizer - Mono-IMU"));
-    resize(2034, 1181); 
+    resize(2034, 1181);
 
     applyLightTheme();
     setupUi();
 
     m_timer = new QTimer(this);
     connect(m_timer, &QTimer::timeout, this, &MainWindow::onTick);
-    m_timer->start(33);  // ~30 Hz UI refresh
+    m_timer->start(33); // ~30 Hz UI refresh
 }
 
-void MainWindow::applyLightTheme() {
+void MainWindow::applyLightTheme()
+{
     setStyleSheet(R"(
         QMainWindow, QWidget {
             background-color: #ffffff;
@@ -136,14 +140,15 @@ void MainWindow::applyLightTheme() {
     )");
 }
 
-void MainWindow::setupUi() {
-    auto* splitter = new QSplitter(Qt::Horizontal, this);
+void MainWindow::setupUi()
+{
+    auto *splitter = new QSplitter(Qt::Horizontal, this);
 
     // 左侧容器：左上角图像 -> 图像下方工具栏 -> 可滚动状态与显示选项
-    auto* leftPanel = new QWidget(splitter);
+    auto *leftPanel = new QWidget(splitter);
     leftPanel->setMinimumWidth(370);
     leftPanel->setMaximumWidth(560);
-    auto* leftLayout = new QVBoxLayout(leftPanel);
+    auto *leftLayout = new QVBoxLayout(leftPanel);
     leftLayout->setContentsMargins(8, 8, 8, 8);
     leftLayout->setSpacing(8);
 
@@ -151,8 +156,8 @@ void MainWindow::setupUi() {
     m_mapWidget = new MapGLWidget(splitter);
 
     // 1. 左上角：相机图像
-    auto* imgGroup = new QGroupBox(QStringLiteral("Tracking Frame"), leftPanel);
-    auto* imgLayout = new QVBoxLayout(imgGroup);
+    auto *imgGroup = new QGroupBox(QStringLiteral("Tracking Frame"), leftPanel);
+    auto *imgLayout = new QVBoxLayout(imgGroup);
     imgLayout->setContentsMargins(4, 4, 4, 4);
     m_imageWidget = new ImageViewWidget(imgGroup);
     m_imageWidget->setMinimumHeight(512);
@@ -163,24 +168,25 @@ void MainWindow::setupUi() {
     leftLayout->addWidget(createToolbarPanel(leftPanel), 0);
 
     // 3. 工具栏下方可滚动区域：状态信息 + 显示选项
-    auto* infoContainer = new QWidget();
-    auto* infoLayout = new QVBoxLayout(infoContainer);
+    auto *infoContainer = new QWidget();
+    auto *infoLayout = new QVBoxLayout(infoContainer);
     infoLayout->setContentsMargins(0, 0, 2, 0);
     infoLayout->setSpacing(10);
 
     // 3.1 System Status
-    auto* statusGroup = new QGroupBox(QStringLiteral("System Status"), infoContainer);
-    auto* statusLayout = new QVBoxLayout(statusGroup);
+    auto *statusGroup = new QGroupBox(QStringLiteral("System Status"), infoContainer);
+    auto *statusLayout = new QVBoxLayout(statusGroup);
     m_stateBadge = new QLabel(QStringLiteral("NOT INITIALIZED"), statusGroup);
     m_stateBadge->setAlignment(Qt::AlignCenter);
     m_stateBadge->setStyleSheet(badgeStyleForState(TrackingState::NotInitialized));
     statusLayout->addWidget(m_stateBadge);
 
-    auto* grid = new QGridLayout();
+    auto *grid = new QGridLayout();
     grid->setHorizontalSpacing(10);
     grid->setVerticalSpacing(5);
-    auto addRow = [&](int row, const QString& title, QLabel*& valLabel) {
-        auto* k = new QLabel(title, statusGroup);
+    auto addRow = [&](int row, const QString &title, QLabel *&valLabel)
+    {
+        auto *k = new QLabel(title, statusGroup);
         k->setStyleSheet("color: #64748b;");
         valLabel = new QLabel(QStringLiteral("-"), statusGroup);
         valLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -201,26 +207,26 @@ void MainWindow::setupUi() {
     infoLayout->addWidget(statusGroup);
 
     // 3.2 Display Options
-    auto* dispGroup = new QGroupBox(QStringLiteral("Display Options"), infoContainer);
-    auto* dispLayout = new QVBoxLayout(dispGroup);
+    auto *dispGroup = new QGroupBox(QStringLiteral("Display Options"), infoContainer);
+    auto *dispLayout = new QVBoxLayout(dispGroup);
 
-    auto* chkGrid = new QCheckBox(QStringLiteral("Show Ground Grid"), dispGroup);
+    auto *chkGrid = new QCheckBox(QStringLiteral("Show Ground Grid"), dispGroup);
     chkGrid->setChecked(true);
     connect(chkGrid, &QCheckBox::toggled, m_mapWidget, &MapGLWidget::SetShowGrid);
 
-    auto* chkAxes = new QCheckBox(QStringLiteral("Show World Axes"), dispGroup);
+    auto *chkAxes = new QCheckBox(QStringLiteral("Show World Axes"), dispGroup);
     chkAxes->setChecked(false);
     connect(chkAxes, &QCheckBox::toggled, m_mapWidget, &MapGLWidget::SetShowAxes);
 
-    auto* chkTraj = new QCheckBox(QStringLiteral("Show Trajectory"), dispGroup);
+    auto *chkTraj = new QCheckBox(QStringLiteral("Show Trajectory"), dispGroup);
     chkTraj->setChecked(true);
     connect(chkTraj, &QCheckBox::toggled, m_mapWidget, &MapGLWidget::SetShowTrajectory);
 
-    auto* chkKf = new QCheckBox(QStringLiteral("Show KeyFrames"), dispGroup);
+    auto *chkKf = new QCheckBox(QStringLiteral("Show KeyFrames"), dispGroup);
     chkKf->setChecked(true);
     connect(chkKf, &QCheckBox::toggled, m_mapWidget, &MapGLWidget::SetShowKeyFrames);
 
-    auto* chkMp = new QCheckBox(QStringLiteral("Show MapPoints"), dispGroup);
+    auto *chkMp = new QCheckBox(QStringLiteral("Show MapPoints"), dispGroup);
     chkMp->setChecked(true);
     connect(chkMp, &QCheckBox::toggled, m_mapWidget, &MapGLWidget::SetShowMapPoints);
 
@@ -228,7 +234,7 @@ void MainWindow::setupUi() {
     m_chkFollow->setChecked(false);
     connect(m_chkFollow, &QCheckBox::toggled, m_mapWidget, &MapGLWidget::SetFollowCamera);
 
-    auto* chkZUp = new QCheckBox(QStringLiteral("Z-Up World (Uncheck: Y-Down)"), dispGroup);
+    auto *chkZUp = new QCheckBox(QStringLiteral("Z-Up World (Uncheck: Y-Down)"), dispGroup);
     chkZUp->setChecked(false);
     connect(chkZUp, &QCheckBox::toggled, m_mapWidget, &MapGLWidget::SetZUpWorld);
 
@@ -240,28 +246,28 @@ void MainWindow::setupUi() {
     dispLayout->addWidget(m_chkFollow);
     dispLayout->addWidget(chkZUp);
 
-    auto* sliderGrid = new QGridLayout();
-    auto* ptSlider = new QSlider(Qt::Horizontal, dispGroup);
+    auto *sliderGrid = new QGridLayout();
+    auto *ptSlider = new QSlider(Qt::Horizontal, dispGroup);
     ptSlider->setRange(1, 10);
     ptSlider->setValue(3);
-    auto* ptVal = new QLabel(QStringLiteral("3 px"), dispGroup);
-    connect(ptSlider, &QSlider::valueChanged, this, [this, ptVal](int v) {
+    auto *ptVal = new QLabel(QStringLiteral("3 px"), dispGroup);
+    connect(ptSlider, &QSlider::valueChanged, this, [this, ptVal](int v)
+            {
         m_mapWidget->SetPointSize(static_cast<float>(v));
-        ptVal->setText(QString("%1 px").arg(v));
-    });
+        ptVal->setText(QString("%1 px").arg(v)); });
     sliderGrid->addWidget(new QLabel(QStringLiteral("Point Size"), dispGroup), 0, 0);
     sliderGrid->addWidget(ptSlider, 0, 1);
     sliderGrid->addWidget(ptVal, 0, 2);
 
-    auto* frSlider = new QSlider(Qt::Horizontal, dispGroup);
+    auto *frSlider = new QSlider(Qt::Horizontal, dispGroup);
     frSlider->setRange(5, 100);
     frSlider->setValue(25);
-    auto* frVal = new QLabel(QStringLiteral("0.25"), dispGroup);
-    connect(frSlider, &QSlider::valueChanged, this, [this, frVal](int v) {
+    auto *frVal = new QLabel(QStringLiteral("0.25"), dispGroup);
+    connect(frSlider, &QSlider::valueChanged, this, [this, frVal](int v)
+            {
         const float s = static_cast<float>(v) / 100.0f;
         m_mapWidget->SetFrustumScale(s);
-        frVal->setText(QString::number(s, 'f', 2));
-    });
+        frVal->setText(QString::number(s, 'f', 2)); });
     sliderGrid->addWidget(new QLabel(QStringLiteral("Frustum"), dispGroup), 1, 0);
     sliderGrid->addWidget(frSlider, 1, 1);
     sliderGrid->addWidget(frVal, 1, 2);
@@ -270,7 +276,7 @@ void MainWindow::setupUi() {
     infoLayout->addWidget(dispGroup);
     infoLayout->addStretch(1);
 
-    auto* scrollArea = new QScrollArea(leftPanel);
+    auto *scrollArea = new QScrollArea(leftPanel);
     scrollArea->setWidgetResizable(true);
     scrollArea->setWidget(infoContainer);
     scrollArea->setFrameShape(QFrame::NoFrame);
@@ -291,16 +297,18 @@ void MainWindow::setupUi() {
         QStringLiteral("Left drag: orbit | Right/Middle drag: pan | Wheel: zoom | Double-click: reset view"));
 }
 
-QWidget* MainWindow::createToolbarPanel(QWidget* parent) {
-    auto* panel = new QFrame(parent);
+QWidget *MainWindow::createToolbarPanel(QWidget *parent)
+{
+    auto *panel = new QFrame(parent);
     panel->setObjectName(QStringLiteral("panelToolbar"));
 
-    auto* outer = new QHBoxLayout(panel);
+    auto *outer = new QHBoxLayout(panel);
     outer->setContentsMargins(6, 6, 6, 6);
     outer->setSpacing(6);
 
-    auto makeBtn = [panel](const QString& text) {
-        auto* btn = new QToolButton(panel);
+    auto makeBtn = [panel](const QString &text)
+    {
+        auto *btn = new QToolButton(panel);
         btn->setText(text);
         btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         btn->setMinimumHeight(28);
@@ -309,24 +317,24 @@ QWidget* MainWindow::createToolbarPanel(QWidget* parent) {
     };
 
     // 左列：控制按钮
-    auto* ctrlCol = new QVBoxLayout();
+    auto *ctrlCol = new QVBoxLayout();
     ctrlCol->setSpacing(4);
-    auto* btnStart = makeBtn(QStringLiteral("Start"));
-    auto* btnPause = makeBtn(QStringLiteral("Pause"));
-    auto* btnReset = makeBtn(QStringLiteral("Reset"));
-    auto* btnStep = makeBtn(QStringLiteral("Step"));
+    auto *btnStart = makeBtn(QStringLiteral("Start"));
+    auto *btnPause = makeBtn(QStringLiteral("Pause"));
+    auto *btnReset = makeBtn(QStringLiteral("Reset"));
+    auto *btnStep = makeBtn(QStringLiteral("Step"));
     ctrlCol->addWidget(btnStart);
     ctrlCol->addWidget(btnPause);
     ctrlCol->addWidget(btnReset);
     ctrlCol->addWidget(btnStep);
 
     // 右列：视角预设按钮
-    auto* viewCol = new QVBoxLayout();
+    auto *viewCol = new QVBoxLayout();
     viewCol->setSpacing(4);
-    auto* btnTop = makeBtn(QStringLiteral("Top"));
-    auto* btnFront = makeBtn(QStringLiteral("Front"));
-    auto* btnSide = makeBtn(QStringLiteral("Side"));
-    auto* btnPersp = makeBtn(QStringLiteral("Reset View"));
+    auto *btnTop = makeBtn(QStringLiteral("Top"));
+    auto *btnFront = makeBtn(QStringLiteral("Front"));
+    auto *btnSide = makeBtn(QStringLiteral("Side"));
+    auto *btnPersp = makeBtn(QStringLiteral("Reset View"));
     viewCol->addWidget(btnTop);
     viewCol->addWidget(btnFront);
     viewCol->addWidget(btnSide);
@@ -340,34 +348,37 @@ QWidget* MainWindow::createToolbarPanel(QWidget* parent) {
     connect(btnReset, &QToolButton::clicked, this, &MainWindow::onResetClicked);
     connect(btnStep, &QToolButton::clicked, this, &MainWindow::onStepClicked);
 
-    connect(btnTop, &QToolButton::clicked, this, [this]() {
+    connect(btnTop, &QToolButton::clicked, this, [this]()
+            {
         m_chkFollow->setChecked(false);
-        m_mapWidget->ApplyViewPreset(MapGLWidget::ViewPreset::Top);
-    });
-    connect(btnFront, &QToolButton::clicked, this, [this]() {
+        m_mapWidget->ApplyViewPreset(MapGLWidget::ViewPreset::Top); });
+    connect(btnFront, &QToolButton::clicked, this, [this]()
+            {
         m_chkFollow->setChecked(false);
-        m_mapWidget->ApplyViewPreset(MapGLWidget::ViewPreset::Front);
-    });
-    connect(btnSide, &QToolButton::clicked, this, [this]() {
+        m_mapWidget->ApplyViewPreset(MapGLWidget::ViewPreset::Front); });
+    connect(btnSide, &QToolButton::clicked, this, [this]()
+            {
         m_chkFollow->setChecked(false);
-        m_mapWidget->ApplyViewPreset(MapGLWidget::ViewPreset::Side);
-    });
-    connect(btnPersp, &QToolButton::clicked, this, [this]() {
+        m_mapWidget->ApplyViewPreset(MapGLWidget::ViewPreset::Side); });
+    connect(btnPersp, &QToolButton::clicked, this, [this]()
+            {
         m_chkFollow->setChecked(false);
-        m_mapWidget->ApplyViewPreset(MapGLWidget::ViewPreset::Perspective);
-    });
+        m_mapWidget->ApplyViewPreset(MapGLWidget::ViewPreset::Perspective); });
 
     return panel;
 }
 
-void MainWindow::onTick() {
+void MainWindow::onTick()
+{
     m_bridge->PullSnapshot(m_snapshot);
     applyTelemetry(m_snapshot.telemetry);
 
-    if (m_snapshot.frameChanged) {
+    if (m_snapshot.frameChanged)
+    {
         m_imageWidget->SetFrame(m_snapshot.frameImage);
     }
-    if (m_snapshot.mapChanged) {
+    if (m_snapshot.mapChanged)
+    {
         m_mapWidget->UpdateMapData(m_snapshot.mapPoints,
                                    m_snapshot.keyFrames,
                                    m_snapshot.trajectory);
@@ -375,7 +386,8 @@ void MainWindow::onTick() {
     m_mapWidget->UpdateCurrentPose(m_snapshot.telemetry.currentTwc);
 }
 
-void MainWindow::applyTelemetry(const Telemetry& tel) {
+void MainWindow::applyTelemetry(const Telemetry &tel)
+{
     m_stateBadge->setText(QString::fromUtf8(TrackingStateToString(tel.state)));
     m_stateBadge->setStyleSheet(badgeStyleForState(tel.state));
 
@@ -395,12 +407,15 @@ void MainWindow::applyTelemetry(const Telemetry& tel) {
     const Eigen::Matrix3f R = tel.currentTwc.block<3, 3>(0, 0);
     const float sy = std::sqrt(R(0, 0) * R(0, 0) + R(1, 0) * R(1, 0));
     float roll = 0.0f, pitch = 0.0f, yaw = 0.0f;
-    if (sy > 1e-6f) {
-        roll  = std::atan2(R(2, 1), R(2, 2));
+    if (sy > 1e-6f)
+    {
+        roll = std::atan2(R(2, 1), R(2, 2));
         pitch = std::atan2(-R(2, 0), sy);
-        yaw   = std::atan2(R(1, 0), R(0, 0));
-    } else {
-        roll  = std::atan2(-R(1, 2), R(1, 1));
+        yaw = std::atan2(R(1, 0), R(0, 0));
+    }
+    else
+    {
+        roll = std::atan2(-R(1, 2), R(1, 1));
         pitch = std::atan2(-R(2, 0), sy);
     }
     m_rpyLabel->setText(QString("%1, %2, %3")
@@ -408,62 +423,78 @@ void MainWindow::applyTelemetry(const Telemetry& tel) {
                             .arg(pitch * kRadToDeg, 0, 'f', 1)
                             .arg(yaw * kRadToDeg, 0, 'f', 1));
 
-    if (!tel.statusMessage.empty()) {
+    if (!tel.statusMessage.empty())
+    {
         statusBar()->showMessage(QString::fromStdString(tel.statusMessage));
     }
 }
 
-void MainWindow::onStartClicked() {
+void MainWindow::onStartClicked()
+{
     auto cb = m_bridge->GetCallbacks();
-    if (cb.onStart) {
+    if (cb.onStart)
+    {
         cb.onStart();
         statusBar()->showMessage(QStringLiteral("Running (Mono-IMU)"));
-    } else {
+    }
+    else
+    {
         statusBar()->showMessage(QStringLiteral("No VIO backend connected (onStart unset)"));
     }
 }
 
-void MainWindow::onPauseClicked() {
+void MainWindow::onPauseClicked()
+{
     auto cb = m_bridge->GetCallbacks();
-    if (cb.onPause) {
+    if (cb.onPause)
+    {
         cb.onPause();
         statusBar()->showMessage(QStringLiteral("Paused"));
-    } else {
+    }
+    else
+    {
         statusBar()->showMessage(QStringLiteral("No VIO backend connected (onPause unset)"));
     }
 }
 
-void MainWindow::onResetClicked() {
+void MainWindow::onResetClicked()
+{
     m_bridge->Clear();
     m_mapWidget->ClearData();
     m_imageWidget->Clear();
 
     auto cb = m_bridge->GetCallbacks();
-    if (cb.onReset) {
+    if (cb.onReset)
+    {
         cb.onReset();
     }
     statusBar()->showMessage(QStringLiteral("Map Reset"));
 }
 
-void MainWindow::onStepClicked() {
+void MainWindow::onStepClicked()
+{
     auto cb = m_bridge->GetCallbacks();
-    if (cb.onStep) {
+    if (cb.onStep)
+    {
         cb.onStep();
         statusBar()->showMessage(QStringLiteral("Stepped 1 frame (paused)"));
-    } else {
+    }
+    else
+    {
         statusBar()->showMessage(QStringLiteral("No VIO backend connected (onStep unset)"));
     }
 }
 
-void MainWindow::closeEvent(QCloseEvent* event) {
-    if (m_timer) {
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    if (m_timer)
+    {
         m_timer->stop();
     }
     auto cb = m_bridge->GetCallbacks();
-    if (cb.onStop) {
+    if (cb.onStop)
+    {
         cb.onStop();
     }
     QMainWindow::closeEvent(event);
 }
-
-}  // namespace vio_ui

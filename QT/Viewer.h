@@ -7,11 +7,9 @@
 #include <QMainWindow>
 #include <QTimer>
 
-#include "ImageViewWidget.h"
-#include "MapGLWidget.h"
-#include "VisualDataBridge.h"
-
-namespace vio_ui {
+#include "ImageViewer.h"
+#include "MapDrawer.h"
+#include "ViewerData.h"
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -56,5 +54,3 @@ private:
 
     QCheckBox* m_chkFollow = nullptr;
 };
-
-}  // namespace vio_ui

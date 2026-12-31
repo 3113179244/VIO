@@ -254,7 +254,7 @@ endif()
 
 
 # ==================================================
-# VIO Core Sources（ORB-SLAM3 架构 + Ceres 后端，已移除 g2o）
+# VIO Core Sources
 # ==================================================
 
 set(VIO_CORE_SOURCES
@@ -462,17 +462,16 @@ if(ENABLE_QT_GUI)
 
     set(VIO_GUI_DIR "${PROJECT_SOURCE_DIR}/QT")
 
-    # 注意：不要包含 main_gui.cpp，程序入口统一使用 src/main.cc
     set(VIO_GUI_SOURCES
-        "${VIO_GUI_DIR}/MainWindow.h"
-        "${VIO_GUI_DIR}/MainWindow.cpp"
-        "${VIO_GUI_DIR}/MapGLWidget.h"
-        "${VIO_GUI_DIR}/MapGLWidget.cpp"
-        "${VIO_GUI_DIR}/ImageViewWidget.h"
-        "${VIO_GUI_DIR}/ImageViewWidget.cpp"
-        "${VIO_GUI_DIR}/VioAdapter.h"
-        "${VIO_GUI_DIR}/VioAdapter.cpp"
-        "${VIO_GUI_DIR}/VisualDataBridge.h"
+        "${VIO_GUI_DIR}/Viewer.h"           # 主窗口：整体布局、状态栏、按钮与 30Hz 定时器
+        "${VIO_GUI_DIR}/Viewer.cc"          # 主窗口实现（对应原 MainWindow）
+        "${VIO_GUI_DIR}/MapDrawer.h"        # 3D 渲染控件：地图点、关键帧、轨迹与视角交互
+        "${VIO_GUI_DIR}/MapDrawer.cc"       # 3D OpenGL 绘制实现（对应原 MapGLWidget）
+        "${VIO_GUI_DIR}/ImageViewer.h"      # 2D 图像控件：显示带特征点的跟踪帧画面
+        "${VIO_GUI_DIR}/ImageViewer.cc"     # 2D 图像绘制与 Mat->QImage 转换（对应原 ImageViewWidget）
+        "${VIO_GUI_DIR}/ViewerAdapter.h"    # 数据适配层：供算法线程推送帧与地图数据
+        "${VIO_GUI_DIR}/ViewerAdapter.cc"   # 适配层实现，打包 Telemetry 写入中转站（对应原 VioAdapter）
+        "${VIO_GUI_DIR}/ViewerData.h"       # 线程安全中转站：快照数据、状态枚举与控制回调（对应原 VisualDataBridge）
     )
 
     foreach(_source IN LISTS VIO_GUI_SOURCES)

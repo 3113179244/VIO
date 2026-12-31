@@ -103,18 +103,18 @@ public:
     Sophus::SE3f TrackStereo(const cv::Mat &imLeft,
                              const cv::Mat &imRight,
                              const double &timestamp,
-                             const std::vector<IMU::Point> &vImuMeas = std::vector<IMU::Point>(),
+                             const std::vector<IMUType> &vImuMeas = std::vector<IMUType>(),
                              std::string filename = "");
 
     Sophus::SE3f TrackRGBD(const cv::Mat &im,
                            const cv::Mat &depthmap,
                            const double &timestamp,
-                           const std::vector<IMU::Point> &vImuMeas = std::vector<IMU::Point>(),
+                           const std::vector<IMUType> &vImuMeas = std::vector<IMUType>(),
                            std::string filename = "");
 
     Sophus::SE3f TrackMonocular(const cv::Mat &im,
                                 const double &timestamp,
-                                const std::vector<IMU::Point> &vImuMeas = std::vector<IMU::Point>(),
+                                const std::vector<IMUType> &vImuMeas = std::vector<IMUType>(),
                                 std::string filename = "");
 
     // 运行模式与生命周期控制

@@ -1,12 +1,10 @@
-#include "ImageViewWidget.h"
+#include "ImageViewer.h"
 
 #include <algorithm>
 
 #include <QColor>
 #include <QPainter>
 #include <opencv2/imgproc.hpp>
-
-namespace vio_ui {
 
 ImageViewWidget::ImageViewWidget(QWidget* parent)
     : QWidget(parent) {
@@ -73,5 +71,3 @@ void ImageViewWidget::paintEvent(QPaintEvent*) {
     const int y = (height() - scaled.height()) / 2;
     painter.drawImage(x, y, scaled);
 }
-
-}  // namespace vio_ui

@@ -4,8 +4,6 @@
 #include <QWidget>
 #include <opencv2/core.hpp>
 
-namespace vio_ui {
-
 class ImageViewWidget : public QWidget {
     Q_OBJECT
 public:
@@ -21,5 +19,3 @@ private:
     static QImage MatToQImage(const cv::Mat& mat);
     QImage m_image;
 };
-
-}  // namespace vio_ui

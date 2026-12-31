@@ -28,9 +28,9 @@
 #include <QApplication>
 #include <QSurfaceFormat>
 
-#include "MainWindow.h"
-#include "VioAdapter.h"
-#include "VisualDataBridge.h"
+#include "Viewer.h"
+#include "ViewerAdapter.h"
+#include "ViewerData.h"
 #endif
 
 // 去除字符串首尾的空白字符与双引号
@@ -203,8 +203,8 @@ static bool RunDatasetLoop(System &SLAM,
                            PlaybackControl *control
 #ifdef USE_QT_GUI
                            ,
-                           const std::shared_ptr<vio_ui::VioAdapter> &adapter,
-                           const std::shared_ptr<vio_ui::VisualDataBridge> &bridge
+                           const std::shared_ptr<VioAdapter> &adapter,
+                           const std::shared_ptr<VisualDataBridge> &bridge
 #endif
 )
 {
@@ -263,7 +263,7 @@ static bool RunDatasetLoop(System &SLAM,
         const double frame_timestamp = camera_timestamps[image_index];
 
         // 收集上一帧之后至当前帧时刻之间的 IMU 测量
-        std::vector<IMU::Point> imu_measurements;
+        std::vector<IMUType> imu_measurements;
         if (image_index > 0)
         {
             while (imu_index < imu_timestamps.size() &&
@@ -311,7 +311,7 @@ static bool RunDatasetLoop(System &SLAM,
             adapter->PushFrame(
                 image,
                 Twc,
-                vio_ui::TrackingState::NotInitialized,
+                TrackingState::NotInitialized,
                 frame_timestamp,
                 fps,
                 tracking_time_ms,
@@ -442,12 +442,12 @@ int main(int argc, char **argv)
 
     QApplication app(argc, argv);
 
-    auto bridge = std::make_shared<vio_ui::VisualDataBridge>();
-    auto adapter = std::make_shared<vio_ui::VioAdapter>(bridge);
+    auto bridge = std::make_shared<VisualDataBridge>();
+    auto adapter = std::make_shared<VioAdapter>(bridge);
     PlaybackControl control;
 
     // 绑定界面控制按钮回调到线程安全状态
-    vio_ui::ControlCallbacks callbacks;
+    ControlCallbacks callbacks;
     callbacks.onStart = [&]()
     {
         control.step_requested = false;
@@ -477,7 +477,7 @@ int main(int argc, char **argv)
     };
     bridge->SetCallbacks(callbacks);
 
-    vio_ui::MainWindow window(bridge);
+    MainWindow window(bridge);
     window.show();
 
     // 数据回放在工作线程运行，避免阻塞 Qt 主事件循环

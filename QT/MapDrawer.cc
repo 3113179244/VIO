@@ -1,4 +1,4 @@
-#include "MapGLWidget.h"
+#include "MapDrawer.h"
 
 #include <QMouseEvent>
 #include <QWheelEvent>
@@ -11,13 +11,9 @@
 #define GL_PROGRAM_POINT_SIZE 0x8642
 #endif
 
-namespace vio_ui {
+static constexpr float kDegToRad = 0.017453292519943295f;
 
-namespace {
-
-constexpr float kDegToRad = 0.017453292519943295f;
-
-inline QPoint getMousePos(const QMouseEvent* event) {
+static inline QPoint getMousePos(const QMouseEvent* event) {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     return event->position().toPoint();
 #else
@@ -25,7 +21,7 @@ inline QPoint getMousePos(const QMouseEvent* event) {
 #endif
 }
 
-const char* kVertexShaderSrc = R"(
+static const char* kVertexShaderSrc = R"(
 #version 330 core
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aColor;
@@ -39,7 +35,7 @@ void main() {
 }
 )";
 
-const char* kFragmentShaderSrc = R"(
+static const char* kFragmentShaderSrc = R"(
 #version 330 core
 in vec3 vColor;
 out vec4 FragColor;
@@ -47,8 +43,6 @@ void main() {
     FragColor = vec4(vColor, 1.0);
 }
 )";
-
-}  // namespace
 
 MapGLWidget::MapGLWidget(QWidget* parent)
     : QOpenGLWidget(parent) {
@@ -482,5 +476,3 @@ void MapGLWidget::wheelEvent(QWheelEvent* event) {
     m_distance = std::clamp(m_distance * std::pow(0.88f, steps), 0.5f, 200.0f);
     update();
 }
-
-}  // namespace vio_ui

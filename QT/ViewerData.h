@@ -12,8 +12,6 @@
 #include <Eigen/Core>
 #include <opencv2/core.hpp>
 
-namespace vio_ui {
-
 enum class TrackingState : int {
     SystemNotReady = -1,
     NoImagesYet    = 0,
@@ -187,5 +185,3 @@ private:
     mutable std::mutex m_cbMutex;
     ControlCallbacks m_callbacks;
 };
-
-}  // namespace vio_ui

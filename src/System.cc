@@ -17,6 +17,7 @@ System::System(const std::string &strVocFile,
     std::cout << "[Stub] System initialized." << std::endl;
 }
 
+
 System::~System()
 {
     Shutdown();
@@ -28,10 +29,10 @@ float System::GetImageScale()
     return 1.0f;
 }
 
-// 桩实现直接返回单位位姿
+// 实现直接返回单位位姿
 Sophus::SE3f System::TrackMonocular(const cv::Mat &im,
                                     const double &timestamp,
-                                    const std::vector<IMU::Point> &vImuMeas,
+                                    const std::vector<IMUType> &vImuMeas,
                                     std::string filename)
 {
     (void)im;

@@ -1,8 +1,6 @@
-#include "VioAdapter.h"
+#include "ViewerAdapter.h"
 
 #include <utility>
-
-namespace vio_ui {
 
 VioAdapter::VioAdapter(std::shared_ptr<VisualDataBridge> bridge)
     : m_bridge(std::move(bridge)) {}
@@ -41,5 +39,3 @@ void VioAdapter::PushMap(std::vector<MapPointData> mapPoints,
         m_bridge->SetTrajectory(std::move(fullTrajectory));
     }
 }
-
-}  // namespace vio_ui
