@@ -3,7 +3,6 @@
 #include <cmath>
 
 #include <QCloseEvent>
-#include <QFileDialog>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -209,7 +208,7 @@ void MainWindow::setupUi() {
     connect(chkGrid, &QCheckBox::toggled, m_mapWidget, &MapGLWidget::SetShowGrid);
 
     auto* chkAxes = new QCheckBox(QStringLiteral("Show World Axes"), dispGroup);
-    chkAxes->setChecked(true);
+    chkAxes->setChecked(false);
     connect(chkAxes, &QCheckBox::toggled, m_mapWidget, &MapGLWidget::SetShowAxes);
 
     auto* chkTraj = new QCheckBox(QStringLiteral("Show Trajectory"), dispGroup);
@@ -229,7 +228,7 @@ void MainWindow::setupUi() {
     connect(m_chkFollow, &QCheckBox::toggled, m_mapWidget, &MapGLWidget::SetFollowCamera);
 
     auto* chkZUp = new QCheckBox(QStringLiteral("Z-Up World (Uncheck: Y-Down)"), dispGroup);
-    chkZUp->setChecked(true);
+    chkZUp->setChecked(false);
     connect(chkZUp, &QCheckBox::toggled, m_mapWidget, &MapGLWidget::SetZUpWorld);
 
     dispLayout->addWidget(chkGrid);
@@ -295,7 +294,7 @@ QWidget* MainWindow::createToolbarPanel(QWidget* parent) {
     auto* panel = new QFrame(parent);
     panel->setObjectName(QStringLiteral("panelToolbar"));
 
-    auto* outer = new QVBoxLayout(panel);
+    auto* outer = new QHBoxLayout(panel);
     outer->setContentsMargins(6, 6, 6, 6);
     outer->setSpacing(6);
 
@@ -308,40 +307,37 @@ QWidget* MainWindow::createToolbarPanel(QWidget* parent) {
         return btn;
     };
 
-    // 第一行：控制按钮
-    auto* ctrlRow = new QHBoxLayout();
-    ctrlRow->setSpacing(4);
+    // 左列：控制按钮
+    auto* ctrlCol = new QVBoxLayout();
+    ctrlCol->setSpacing(4);
     auto* btnStart = makeBtn(QStringLiteral("Start"));
     auto* btnPause = makeBtn(QStringLiteral("Pause"));
     auto* btnReset = makeBtn(QStringLiteral("Reset"));
-    auto* btnConfig = makeBtn(QStringLiteral("Load Config"));
-    auto* btnSave = makeBtn(QStringLiteral("Save Map"));
-    ctrlRow->addWidget(btnStart);
-    ctrlRow->addWidget(btnPause);
-    ctrlRow->addWidget(btnReset);
-    ctrlRow->addWidget(btnConfig);
-    ctrlRow->addWidget(btnSave);
+    auto* btnStep = makeBtn(QStringLiteral("Step"));
+    ctrlCol->addWidget(btnStart);
+    ctrlCol->addWidget(btnPause);
+    ctrlCol->addWidget(btnReset);
+    ctrlCol->addWidget(btnStep);
 
-    // 第二行：视角预设
-    auto* viewRow = new QHBoxLayout();
-    viewRow->setSpacing(4);
+    // 右列：视角预设按钮
+    auto* viewCol = new QVBoxLayout();
+    viewCol->setSpacing(4);
     auto* btnTop = makeBtn(QStringLiteral("Top"));
     auto* btnFront = makeBtn(QStringLiteral("Front"));
     auto* btnSide = makeBtn(QStringLiteral("Side"));
     auto* btnPersp = makeBtn(QStringLiteral("Reset View"));
-    viewRow->addWidget(btnTop);
-    viewRow->addWidget(btnFront);
-    viewRow->addWidget(btnSide);
-    viewRow->addWidget(btnPersp);
+    viewCol->addWidget(btnTop);
+    viewCol->addWidget(btnFront);
+    viewCol->addWidget(btnSide);
+    viewCol->addWidget(btnPersp);
 
-    outer->addLayout(ctrlRow);
-    outer->addLayout(viewRow);
+    outer->addLayout(ctrlCol, 1);
+    outer->addLayout(viewCol, 1);
 
     connect(btnStart, &QToolButton::clicked, this, &MainWindow::onStartClicked);
     connect(btnPause, &QToolButton::clicked, this, &MainWindow::onPauseClicked);
     connect(btnReset, &QToolButton::clicked, this, &MainWindow::onResetClicked);
-    connect(btnConfig, &QToolButton::clicked, this, &MainWindow::onLoadConfigClicked);
-    connect(btnSave, &QToolButton::clicked, this, &MainWindow::onSaveMapClicked);
+    connect(btnStep, &QToolButton::clicked, this, &MainWindow::onStepClicked);
 
     connect(btnTop, &QToolButton::clicked, this, [this]() {
         m_chkFollow->setChecked(false);
@@ -448,39 +444,13 @@ void MainWindow::onResetClicked() {
     statusBar()->showMessage(QStringLiteral("Map Reset"));
 }
 
-void MainWindow::onSaveMapClicked() {
-    const QString path = QFileDialog::getSaveFileName(
-        this,
-        QStringLiteral("Save Atlas / Map"),
-        QStringLiteral("map.osa"),
-        QStringLiteral("Map Files (*.osa *.bin *.pcd);;All Files (*)"));
-    if (path.isEmpty()) {
-        return;
-    }
+void MainWindow::onStepClicked() {
     auto cb = m_bridge->GetCallbacks();
-    if (cb.onSaveMap) {
-        cb.onSaveMap(path.toStdString());
-        statusBar()->showMessage(QString("Save requested: %1").arg(path));
+    if (cb.onStep) {
+        cb.onStep();
+        statusBar()->showMessage(QStringLiteral("Stepped 1 frame (paused)"));
     } else {
-        statusBar()->showMessage(QStringLiteral("No VIO backend connected (onSaveMap unset)"));
-    }
-}
-
-void MainWindow::onLoadConfigClicked() {
-    const QString path = QFileDialog::getOpenFileName(
-        this,
-        QStringLiteral("Select Mono-IMU YAML Config"),
-        QString(),
-        QStringLiteral("YAML Files (*.yaml *.yml);;All Files (*)"));
-    if (path.isEmpty()) {
-        return;
-    }
-    auto cb = m_bridge->GetCallbacks();
-    if (cb.onLoadConfig) {
-        cb.onLoadConfig(path.toStdString());
-        statusBar()->showMessage(QString("Loaded config: %1").arg(path));
-    } else {
-        statusBar()->showMessage(QStringLiteral("Connect VioAdapter::onLoadConfig to start Mono-IMU VIO"));
+        statusBar()->showMessage(QStringLiteral("No VIO backend connected (onStep unset)"));
     }
 }
 

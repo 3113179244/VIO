@@ -187,10 +187,9 @@ static void LoadIMU(const std::string &imu_csv,
 struct PlaybackControl
 {
     std::atomic<bool> paused{false};
+    std::atomic<bool> step_requested{false};
     std::atomic<bool> stop_requested{false};
     std::atomic<bool> restart_requested{false};
-    std::mutex save_mutex;
-    std::string pending_save_path;
 };
 
 // 主回放循环：按时间戳读取图像与 IMU 数据并送入 SLAM 系统
@@ -214,27 +213,6 @@ static bool RunDatasetLoop(System &SLAM,
     std::vector<double> tracking_times;
     tracking_times.reserve(image_files.size());
 
-    // 处理 GUI 触发的异步轨迹保存请求
-    auto flush_save_request = [&]()
-    {
-        if (!control)
-            return;
-
-        std::string save_path;
-        {
-            std::lock_guard<std::mutex> lock(control->save_mutex);
-            if (!control->pending_save_path.empty())
-            {
-                save_path = std::move(control->pending_save_path);
-                control->pending_save_path.clear();
-            }
-        }
-        if (!save_path.empty())
-        {
-            SLAM.SaveTrajectoryEuRoC(save_path);
-        }
-    };
-
     bool ok = true;
     std::size_t imu_index = initial_imu_index;
     std::size_t image_index = 0;
@@ -242,16 +220,17 @@ static bool RunDatasetLoop(System &SLAM,
     while (image_index < image_files.size() &&
            (!control || !control->stop_requested.load()))
     {
-        flush_save_request();
 
         if (control)
         {
-            // 暂停期间轮询停止/重置与保存请求
+            // 暂停期间轮询停止/重置与单步请求
             while (control->paused.load() &&
                    !control->stop_requested.load() &&
                    !control->restart_requested.load())
             {
-                flush_save_request();
+                if (control->step_requested.exchange(false))
+                    break;
+
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
             }
 
@@ -470,23 +449,31 @@ int main(int argc, char **argv)
     // 绑定界面控制按钮回调到线程安全状态
     vio_ui::ControlCallbacks callbacks;
     callbacks.onStart = [&]()
-    { control.paused = false; };
+    {
+        control.step_requested = false;
+        control.paused = false;
+    };
     callbacks.onPause = [&]()
-    { control.paused = true; };
+    {
+        control.paused = true;
+        control.step_requested = false;
+    };
+    callbacks.onStep = [&]()
+    {
+        control.paused = true;
+        control.step_requested = true;
+    };
     callbacks.onReset = [&]()
     {
+        control.step_requested = false;
         control.restart_requested = true;
         control.paused = false;
     };
     callbacks.onStop = [&]()
     {
         control.stop_requested = true;
+        control.step_requested = false;
         control.paused = false;
-    };
-    callbacks.onSaveMap = [&](const std::string &path)
-    {
-        std::lock_guard<std::mutex> lock(control.save_mutex);
-        control.pending_save_path = path;
     };
     bridge->SetCallbacks(callbacks);
 

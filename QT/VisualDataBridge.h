@@ -77,8 +77,7 @@ struct ControlCallbacks {
     std::function<void()> onPause;
     std::function<void()> onReset;
     std::function<void()> onStop;
-    std::function<void(const std::string& path)> onSaveMap;
-    std::function<void(const std::string& path)> onLoadConfig;
+    std::function<void()> onStep;
 };
 
 class VisualDataBridge {

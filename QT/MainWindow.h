@@ -28,8 +28,7 @@ private slots:
     void onStartClicked();
     void onPauseClicked();
     void onResetClicked();
-    void onSaveMapClicked();
-    void onLoadConfigClicked();
+    void onStepClicked();
 
 private:
     void setupUi();
