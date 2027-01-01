@@ -8,7 +8,10 @@
 #include <string>
 #include <utility>
 #include <vector>
-
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
 #include <Eigen/Core>
 #include <opencv2/core.hpp>
 
@@ -44,6 +47,26 @@ struct KeyFrameData {
     uint64_t id = 0;
     Eigen::Matrix4f Twc = Eigen::Matrix4f::Identity();
     bool isCurrentMap = true;
+};
+
+struct CameraFrustumConfig {
+    float fx = 0.0f;
+    float fy = 0.0f;
+    float cx = 0.0f;
+    float cy = 0.0f;
+    int width = 0;
+    int height = 0;
+    float keyFrameSize = 0.0f;
+    float cameraSize = 0.0f;
+
+    bool IsValid() const {
+        return std::isfinite(fx) && std::isfinite(fy) &&
+               std::isfinite(cx) && std::isfinite(cy) &&
+               std::isfinite(keyFrameSize) && std::isfinite(cameraSize) &&
+               fx > 0.0f && fy > 0.0f &&
+               width > 0 && height > 0 &&
+               keyFrameSize > 0.0f && cameraSize > 0.0f;
+    }
 };
 
 struct Telemetry {

@@ -11,9 +11,9 @@ System::System(const std::string &strVocFile,
     : mSensor(sensor),
       mStrVocabularyFilePath(strVocFile)
 {
-    (void)strSettingsFile;
     (void)initFr;
     (void)strSequence;
+    settings_ = new Settings(strSettingsFile);
     std::cout << "[Stub] System initialized." << std::endl;
 }
 
@@ -21,6 +21,8 @@ System::System(const std::string &strVocFile,
 System::~System()
 {
     Shutdown();
+    delete settings_;
+    settings_ = nullptr;
 }
 
 // 桩实现默认不缩放输入图像

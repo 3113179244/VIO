@@ -477,7 +477,34 @@ int main(int argc, char **argv)
     };
     bridge->SetCallbacks(callbacks);
 
-    MainWindow window(bridge);
+    const Settings *settings = SLAM.GetSettings();
+    if (!settings)
+    {
+        std::cerr << "[Main] System settings is null." << std::endl;
+        return 1;
+    }
+
+    const auto &cam = settings->Camera1();
+    const auto &viewer = settings->Viewer();
+
+    CameraFrustumConfig frustumCfg;
+    frustumCfg.fx = static_cast<float>(cam.fx);
+    frustumCfg.fy = static_cast<float>(cam.fy);
+    frustumCfg.cx = static_cast<float>(cam.cx);
+    frustumCfg.cy = static_cast<float>(cam.cy);
+    frustumCfg.width = settings->Width();
+    frustumCfg.height = settings->Height();
+    frustumCfg.keyFrameSize = viewer.keyFrameSize;
+    frustumCfg.cameraSize = viewer.cameraSize;
+
+    if (!frustumCfg.IsValid())
+    {
+        std::cerr << "[Main] Invalid camera frustum config from settings file: "
+                  << settings->ConfigFile() << std::endl;
+        return 1;
+    }
+
+    MainWindow window(bridge, frustumCfg);
     window.show();
 
     // 数据回放在工作线程运行，避免阻塞 Qt 主事件循环

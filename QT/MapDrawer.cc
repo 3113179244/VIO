@@ -6,7 +6,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <iostream>
 #ifndef GL_PROGRAM_POINT_SIZE
 #define GL_PROGRAM_POINT_SIZE 0x8642
 #endif
@@ -44,10 +47,17 @@ void main() {
 }
 )";
 
-MapGLWidget::MapGLWidget(QWidget* parent)
-    : QOpenGLWidget(parent) {
+MapGLWidget::MapGLWidget(const CameraFrustumConfig& frustumConfig,
+                         QWidget* parent)
+    : QOpenGLWidget(parent),
+      m_frustumConfig(frustumConfig) {
     setMinimumSize(640, 480);
     setFocusPolicy(Qt::StrongFocus);
+
+    if (!m_frustumConfig.IsValid()) {
+        std::cerr << "[MapGLWidget] Invalid CameraFrustumConfig, "
+                     "frustum rendering disabled." << std::endl;
+    }
 }
 
 MapGLWidget::~MapGLWidget() {
@@ -250,13 +260,6 @@ void MapGLWidget::SetPointSize(float sizePx) {
     update();
 }
 
-void MapGLWidget::SetFrustumScale(float scale) {
-    m_frustumScale = std::clamp(scale, 0.05f, 2.0f);
-    m_dynamicDirty = true;
-    m_camDirty = true;
-    update();
-}
-
 void MapGLWidget::ApplyViewPreset(ViewPreset preset) {
     m_followCamera = false;
     switch (preset) {
@@ -337,12 +340,15 @@ void MapGLWidget::rebuildDynamicGeometry() {
     }
 
     m_kfVerts.clear();
-    m_kfVerts.reserve(m_keyFrames.size() * 16);
-    for (const auto& kf : m_keyFrames) {
-        const Eigen::Vector3f col = kf.isCurrentMap
-            ? Eigen::Vector3f(0.12f, 0.44f, 0.82f)
-            : Eigen::Vector3f(0.55f, 0.59f, 0.65f);
-        appendFrustum(m_kfVerts, kf.Twc, m_frustumScale * 0.7f, col);
+    if (m_frustumConfig.IsValid()) {
+        m_kfVerts.reserve(m_keyFrames.size() * 16);
+        for (const auto& kf : m_keyFrames) {
+            const Eigen::Vector3f col = kf.isCurrentMap
+                ? Eigen::Vector3f(0.12f, 0.44f, 0.82f)
+                : Eigen::Vector3f(0.55f, 0.59f, 0.65f);
+            appendFrustum(m_kfVerts, kf.Twc, m_frustumConfig,
+                          m_frustumConfig.keyFrameSize, col);
+        }
     }
 
     m_trajVerts.clear();
@@ -354,12 +360,16 @@ void MapGLWidget::rebuildDynamicGeometry() {
 
 void MapGLWidget::rebuildCurrentCameraGeometry() {
     m_camVerts.clear();
-    appendFrustum(m_camVerts, m_currentTwc, m_frustumScale * 1.4f,
-                  {0.86f, 0.08f, 0.52f});
+    if (!m_frustumConfig.IsValid()) {
+        return;
+    }
+
+    appendFrustum(m_camVerts, m_currentTwc, m_frustumConfig,
+                  m_frustumConfig.cameraSize, {0.86f, 0.08f, 0.52f});
 
     const Eigen::Vector3f o = m_currentTwc.block<3, 1>(0, 3);
     const Eigen::Matrix3f R = m_currentTwc.block<3, 3>(0, 0);
-    const float L = m_frustumScale * 1.8f;
+    const float L = m_frustumConfig.cameraSize * 1.5f;
     appendLine(m_camVerts, o, o + R.col(0) * L, {0.88f, 0.18f, 0.18f});
     appendLine(m_camVerts, o, o + R.col(1) * L, {0.12f, 0.65f, 0.22f});
     appendLine(m_camVerts, o, o + R.col(2) * L, {0.14f, 0.40f, 0.88f});
@@ -375,23 +385,25 @@ void MapGLWidget::appendLine(std::vector<Vertex>& out,
 
 void MapGLWidget::appendFrustum(std::vector<Vertex>& out,
                                 const Eigen::Matrix4f& Twc,
-                                float scale,
+                                const CameraFrustumConfig& config,
+                                float depth,
                                 const Eigen::Vector3f& color) {
-    const float w = scale;
-    const float h = scale * 0.75f;
-    const float z = scale * 0.6f;
+    const float xMin = -config.cx / config.fx * depth;
+    const float xMax = (static_cast<float>(config.width) - config.cx) / config.fx * depth;
+    const float yMin = -config.cy / config.fy * depth;
+    const float yMax = (static_cast<float>(config.height) - config.cy) / config.fy * depth;
 
     const Eigen::Matrix3f R = Twc.block<3, 3>(0, 0);
     const Eigen::Vector3f t = Twc.block<3, 1>(0, 3);
-    auto xf = [&](float x, float y, float zz) -> Eigen::Vector3f {
-        return R * Eigen::Vector3f(x, y, zz) + t;
+    auto xf = [&](float x, float y, float z) -> Eigen::Vector3f {
+        return R * Eigen::Vector3f(x, y, z) + t;
     };
 
     const Eigen::Vector3f o = t;
-    const Eigen::Vector3f tl = xf(-w, -h, z);
-    const Eigen::Vector3f tr = xf(w, -h, z);
-    const Eigen::Vector3f br = xf(w, h, z);
-    const Eigen::Vector3f bl = xf(-w, h, z);
+    const Eigen::Vector3f tl = xf(xMin, yMin, depth);
+    const Eigen::Vector3f tr = xf(xMax, yMin, depth);
+    const Eigen::Vector3f br = xf(xMax, yMax, depth);
+    const Eigen::Vector3f bl = xf(xMin, yMax, depth);
 
     appendLine(out, o, tl, color);
     appendLine(out, o, tr, color);

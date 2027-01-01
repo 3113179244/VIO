@@ -25,7 +25,9 @@ public:
         Side
     };
 
-    explicit MapGLWidget(QWidget *parent = nullptr);
+    explicit MapGLWidget(const CameraFrustumConfig &frustumConfig,
+                         QWidget *parent = nullptr);
+
     ~MapGLWidget() override;
 
     void UpdateMapData(const std::vector<MapPointData> &points,
@@ -42,7 +44,6 @@ public:
     void SetFollowCamera(bool follow);
     void SetZUpWorld(bool zUp);
     void SetPointSize(float sizePx);
-    void SetFrustumScale(float scale);
     void ApplyViewPreset(ViewPreset preset);
 
 protected:
@@ -65,6 +66,7 @@ private:
     void rebuildStaticGeometry();
     void rebuildDynamicGeometry();
     void rebuildCurrentCameraGeometry();
+
     void uploadBuffer(QOpenGLBuffer &vbo,
                       QOpenGLVertexArrayObject &vao,
                       const std::vector<Vertex> &verts);
@@ -73,10 +75,13 @@ private:
                            const Eigen::Vector3f &a,
                            const Eigen::Vector3f &b,
                            const Eigen::Vector3f &color);
+
     static void appendFrustum(std::vector<Vertex> &out,
                               const Eigen::Matrix4f &Twc,
-                              float scale,
+                              const CameraFrustumConfig &config,
+                              float depth,
                               const Eigen::Vector3f &color);
+
     static Eigen::Vector3f heightColor(float value, float minVal, float maxVal);
     QMatrix4x4 computeViewMatrix() const;
     float clampLineWidth(float width) const;
@@ -119,7 +124,7 @@ private:
     bool m_followCamera = false;
     bool m_zUpWorld = false;
     float m_pointSize = 3.0f;
-    float m_frustumScale = 0.25f;
+    CameraFrustumConfig m_frustumConfig;
 
     // Orbit camera state
     QMatrix4x4 m_projection;

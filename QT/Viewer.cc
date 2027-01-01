@@ -40,9 +40,11 @@ static QString badgeStyleForState(TrackingState state)
 }
 
 MainWindow::MainWindow(std::shared_ptr<VisualDataBridge> bridge,
+                       const CameraFrustumConfig &frustumConfig,
                        QWidget *parent)
     : QMainWindow(parent),
-      m_bridge(std::move(bridge))
+      m_bridge(std::move(bridge)),
+      m_frustumConfig(frustumConfig)
 {
     setWindowTitle(QStringLiteral("VIO Visualizer - Mono-IMU"));
     resize(2034, 1181);
@@ -153,7 +155,7 @@ void MainWindow::setupUi()
     leftLayout->setSpacing(8);
 
     // 右侧轨迹与地图窗口（需先创建，供左侧显示选项绑定信号）
-    m_mapWidget = new MapGLWidget(splitter);
+    m_mapWidget = new MapGLWidget(m_frustumConfig, splitter);
 
     // 1. 左上角：相机图像
     auto *imgGroup = new QGroupBox(QStringLiteral("Tracking Frame"), leftPanel);
@@ -258,19 +260,6 @@ void MainWindow::setupUi()
     sliderGrid->addWidget(new QLabel(QStringLiteral("Point Size"), dispGroup), 0, 0);
     sliderGrid->addWidget(ptSlider, 0, 1);
     sliderGrid->addWidget(ptVal, 0, 2);
-
-    auto *frSlider = new QSlider(Qt::Horizontal, dispGroup);
-    frSlider->setRange(5, 100);
-    frSlider->setValue(25);
-    auto *frVal = new QLabel(QStringLiteral("0.25"), dispGroup);
-    connect(frSlider, &QSlider::valueChanged, this, [this, frVal](int v)
-            {
-        const float s = static_cast<float>(v) / 100.0f;
-        m_mapWidget->SetFrustumScale(s);
-        frVal->setText(QString::number(s, 'f', 2)); });
-    sliderGrid->addWidget(new QLabel(QStringLiteral("Frustum"), dispGroup), 1, 0);
-    sliderGrid->addWidget(frSlider, 1, 1);
-    sliderGrid->addWidget(frVal, 1, 2);
 
     dispLayout->addLayout(sliderGrid);
     infoLayout->addWidget(dispGroup);

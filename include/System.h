@@ -141,6 +141,7 @@ public:
     bool isFinished();
 
     float GetImageScale();
+    const Settings *GetSettings() const { return settings_; }
 
 private:
 

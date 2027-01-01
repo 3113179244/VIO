@@ -15,6 +15,7 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(std::shared_ptr<VisualDataBridge> bridge,
+                        const CameraFrustumConfig& frustumConfig,
                         QWidget* parent = nullptr);
     ~MainWindow() override = default;
 
@@ -35,6 +36,7 @@ private:
     void applyTelemetry(const Telemetry& tel);
 
     std::shared_ptr<VisualDataBridge> m_bridge;
+    CameraFrustumConfig m_frustumConfig;
     VisualSnapshot m_snapshot;
     QTimer* m_timer = nullptr;
 
