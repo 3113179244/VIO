@@ -14,9 +14,9 @@
 #include <sophus/se3.hpp>
 #include <opencv2/core/core.hpp>
 
+#include "Map.h"
 #include "Tracking.h"
 #include "FrameDrawer.h"
-#include "Atlas.h"
 #include "LocalMapping.h"
 #include "LoopClosing.h"
 #include "KeyFrameDatabase.h"
@@ -53,7 +53,6 @@ public:
 };
 
 class FrameDrawer;
-class Atlas;
 class Map;
 class MapPoint;
 class KeyFrameDatabase;
@@ -76,13 +75,6 @@ public:
         IMU_MONOCULAR = 3,
         IMU_STEREO = 4,
         IMU_RGBD = 5,
-    };
-
-    // 地图文件序列化格式
-    enum FileType
-    {
-        TEXT_FILE = 0,
-        BINARY_FILE = 1,
     };
 
 public:
@@ -124,7 +116,6 @@ public:
     bool MapChanged();
 
     void Reset();
-    void ResetActiveMap();
 
     void Shutdown();
     bool isShutDown();
@@ -135,9 +126,6 @@ public:
 
     void SaveTrajectoryEuRoC(const std::string &filename);
     void SaveKeyFrameTrajectoryEuRoC(const std::string &filename);
-
-    void SaveTrajectoryEuRoC(const std::string &filename, Map *pMap);
-    void SaveKeyFrameTrajectoryEuRoC(const std::string &filename, Map *pMap);
 
     void SaveDebugData(const int &iniIdx);
 
@@ -152,29 +140,16 @@ public:
     bool isLost();
     bool isFinished();
 
-    void ChangeDataset();
-
     float GetImageScale();
 
-#ifdef REGISTER_TIMES
-    void InsertRectTime(double &time);
-    void InsertResizeTime(double &time);
-    void InsertTrackTime(double &time);
-#endif
-
 private:
-    // 地图持久化与校验
-    void SaveAtlas(int type);
-    bool LoadAtlas(int type);
-
-    std::string CalculateCheckSum(std::string filename, int type);
 
     eSensor mSensor = IMU_MONOCULAR;
 
     // 核心子模块指针
     ORBVocabulary *mpVocabulary = nullptr;
     KeyFrameDatabase *mpKeyFrameDatabase = nullptr;
-    Atlas *mpAtlas = nullptr;
+    Map *mpMap = nullptr;
     Tracking *mpTracker = nullptr;
     LocalMapping *mpLocalMapper = nullptr;
     LoopClosing *mpLoopCloser = nullptr;
@@ -187,7 +162,6 @@ private:
     // 重置与模式切换同步标志
     std::mutex mMutexReset;
     bool mbReset = false;
-    bool mbResetActiveMap = false;
 
     std::mutex mMutexMode;
     bool mbActivateLocalizationMode = false;
@@ -201,8 +175,6 @@ private:
     std::vector<cv::KeyPoint> mTrackedKeyPointsUn;
     std::mutex mMutexState;
 
-    std::string mStrLoadAtlasFromFile;
-    std::string mStrSaveAtlasToFile;
     std::string mStrVocabularyFilePath;
 
     Settings *settings_ = nullptr;

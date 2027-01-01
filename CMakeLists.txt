@@ -6,17 +6,10 @@ project(VIO LANGUAGES CXX)
 # Build Options（构建选项）
 # ==================================================
 
-option(ENABLE_DBOW3
-       "Enable DBoW3 place recognition and loop closing"
-       ON)
-
-option(ENABLE_MAP_IO
-       "Enable Boost serialization and OpenSSL for map I/O"
-       ON)
-
 option(ENABLE_QT_GUI
        "Enable Qt GUI (integrated from QT/)"
        ON)
+
 
 # ==================================================
 # C++ Configuration（C++ 标准与默认构建类型）
@@ -58,7 +51,6 @@ set(VIO_RPATH_DIRS "")
 
 # ==================================================
 # OpenCV（图像处理与特征提取）
-# 注：无桌面环境且确认不使用 cv::imshow 时可移除 highgui
 # ==================================================
 
 find_package(OpenCV REQUIRED COMPONENTS
@@ -67,7 +59,6 @@ find_package(OpenCV REQUIRED COMPONENTS
     imgcodecs
     features2d
     calib3d
-    highgui
 )
 
 
@@ -83,10 +74,6 @@ find_package(Eigen3 3.3 REQUIRED NO_MODULE)
 # ==================================================
 
 find_package(Ceres REQUIRED)
-
-list(APPEND VIO_COMPILE_DEFS
-    USE_CERES
-)
 
 
 # ==================================================
@@ -140,115 +127,77 @@ endif()
 
 
 # ==================================================
-# DBoW3（位置识别 / 重定位 / 回环检测）
+# DBoW3（位置识别 / 重定位 / 回环检测，强制启用）
 # ==================================================
 
-set(DBOW3_STATUS "Disabled")
+find_package(DBoW3 QUIET CONFIG)
 
-if(ENABLE_DBOW3)
+if(TARGET DBoW3::DBoW3)
 
-    find_package(DBoW3 QUIET CONFIG)
+    list(APPEND VIO_EXTRA_LIBS DBoW3::DBoW3)
 
-    if(TARGET DBoW3::DBoW3)
+elseif(TARGET DBoW3)
 
-        set(DBOW3_STATUS "Config (DBoW3::DBoW3)")
-        list(APPEND VIO_EXTRA_LIBS DBoW3::DBoW3)
+    list(APPEND VIO_EXTRA_LIBS DBoW3)
 
-    elseif(TARGET DBoW3)
+elseif(DBoW3_FOUND AND DBoW3_LIBRARIES)
 
-        set(DBOW3_STATUS "Config (DBoW3)")
-        list(APPEND VIO_EXTRA_LIBS DBoW3)
+    list(APPEND VIO_EXTRA_INCLUDE_DIRS ${DBoW3_INCLUDE_DIRS})
+    list(APPEND VIO_EXTRA_LIBS ${DBoW3_LIBRARIES})
 
-    elseif(DBoW3_FOUND AND DBoW3_LIBRARIES)
+    # 为非默认安装路径的动态库提取 RPATH
+    foreach(_lib IN LISTS DBoW3_LIBRARIES)
+        if(IS_ABSOLUTE "${_lib}" AND EXISTS "${_lib}")
+            get_filename_component(_lib_dir "${_lib}" DIRECTORY)
+            list(APPEND VIO_RPATH_DIRS "${_lib_dir}")
+        endif()
+    endforeach()
 
-        set(DBOW3_STATUS "Config (${DBoW3_LIBRARIES})")
-        list(APPEND VIO_EXTRA_INCLUDE_DIRS ${DBoW3_INCLUDE_DIRS})
-        list(APPEND VIO_EXTRA_LIBS ${DBoW3_LIBRARIES})
+else()
 
-        # 为非默认安装路径的动态库提取 RPATH
-        foreach(_lib IN LISTS DBoW3_LIBRARIES)
-            if(IS_ABSOLUTE "${_lib}" AND EXISTS "${_lib}")
-                get_filename_component(_lib_dir "${_lib}" DIRECTORY)
-                list(APPEND VIO_RPATH_DIRS "${_lib_dir}")
-            endif()
-        endforeach()
+    set(DBOW3_LOCAL_ROOT "${PROJECT_SOURCE_DIR}/Thirdparty/DBoW3")
+
+    set(_DBOW3_LIB_HINTS
+        "${DBOW3_LOCAL_ROOT}/install/lib"
+        "${DBOW3_LOCAL_ROOT}/build/src"
+        "${DBOW3_LOCAL_ROOT}/lib"
+        /usr/local/lib
+        /usr/lib
+    )
+    if(CMAKE_LIBRARY_ARCHITECTURE)
+        list(APPEND _DBOW3_LIB_HINTS "/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}")
+    endif()
+
+    find_path(DBOW3_INCLUDE_DIR
+        NAMES DBoW3/DBoW3.h
+        HINTS
+            "${DBOW3_LOCAL_ROOT}/install"
+            /usr/local
+            /usr
+        PATH_SUFFIXES include
+    )
+
+    find_library(DBOW3_LIBRARY
+        NAMES DBoW3
+        HINTS ${_DBOW3_LIB_HINTS}
+    )
+
+    if(DBOW3_INCLUDE_DIR AND DBOW3_LIBRARY)
+
+        list(APPEND VIO_EXTRA_INCLUDE_DIRS "${DBOW3_INCLUDE_DIR}")
+        list(APPEND VIO_EXTRA_LIBS "${DBOW3_LIBRARY}")
+
+        get_filename_component(DBOW3_LIB_DIR "${DBOW3_LIBRARY}" DIRECTORY)
+        list(APPEND VIO_RPATH_DIRS "${DBOW3_LIB_DIR}")
 
     else()
 
-        set(DBOW3_LOCAL_ROOT "${PROJECT_SOURCE_DIR}/Thirdparty/DBoW3")
-
-        set(_DBOW3_LIB_HINTS
-            "${DBOW3_LOCAL_ROOT}/install/lib"
-            "${DBOW3_LOCAL_ROOT}/build/src"
-            "${DBOW3_LOCAL_ROOT}/lib"
-            /usr/local/lib
-            /usr/lib
+        message(FATAL_ERROR
+            "DBoW3 not found! "
+            "Please install DBoW3 or place it under Thirdparty/DBoW3."
         )
-        if(CMAKE_LIBRARY_ARCHITECTURE)
-            list(APPEND _DBOW3_LIB_HINTS "/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}")
-        endif()
-
-        find_path(DBOW3_INCLUDE_DIR
-            NAMES DBoW3/DBoW3.h
-            HINTS
-                "${DBOW3_LOCAL_ROOT}/install"
-                /usr/local
-                /usr
-            PATH_SUFFIXES include
-        )
-
-        find_library(DBOW3_LIBRARY
-            NAMES DBoW3
-            HINTS ${_DBOW3_LIB_HINTS}
-        )
-
-        if(DBOW3_INCLUDE_DIR AND DBOW3_LIBRARY)
-
-            set(DBOW3_STATUS "Manual (${DBOW3_LIBRARY})")
-            list(APPEND VIO_EXTRA_INCLUDE_DIRS "${DBOW3_INCLUDE_DIR}")
-            list(APPEND VIO_EXTRA_LIBS "${DBOW3_LIBRARY}")
-
-            get_filename_component(DBOW3_LIB_DIR "${DBOW3_LIBRARY}" DIRECTORY)
-            list(APPEND VIO_RPATH_DIRS "${DBOW3_LIB_DIR}")
-
-        else()
-
-            message(FATAL_ERROR
-                "DBoW3 not found! "
-                "Install DBoW3 or configure with -DENABLE_DBOW3=OFF."
-            )
-
-        endif()
 
     endif()
-
-    list(APPEND VIO_COMPILE_DEFS USE_DBOW3)
-
-endif()
-
-
-# ==================================================
-# Boost Serialization / OpenSSL（地图保存与加载）
-# ==================================================
-
-set(MAP_IO_STATUS "Disabled")
-
-if(ENABLE_MAP_IO)
-
-    find_package(Boost REQUIRED COMPONENTS serialization)
-    find_package(OpenSSL REQUIRED)
-
-    if(TARGET Boost::serialization)
-        list(APPEND VIO_EXTRA_LIBS Boost::serialization)
-    else()
-        list(APPEND VIO_EXTRA_LIBS ${Boost_LIBRARIES})
-        list(APPEND VIO_EXTRA_INCLUDE_DIRS ${Boost_INCLUDE_DIRS})
-    endif()
-
-    list(APPEND VIO_EXTRA_LIBS OpenSSL::Crypto)
-    list(APPEND VIO_COMPILE_DEFS ENABLE_MAP_IO)
-
-    set(MAP_IO_STATUS "Enabled")
 
 endif()
 
@@ -260,17 +209,14 @@ endif()
 set(VIO_CORE_SOURCES
 
     # --------------------------------------------------
-    # System / Configuration / Utility
+    # System / Settings
     # --------------------------------------------------
     src/System.cc
-    src/Config.cc
     src/Settings.cc
-    src/Utility.cpp
 
     # --------------------------------------------------
-    # Atlas / Map
+    # Map
     # --------------------------------------------------
-    src/Atlas.cc
     src/Map.cc
     src/MapPoint.cc
     src/KeyFrame.cc
@@ -279,8 +225,9 @@ set(VIO_CORE_SOURCES
     # --------------------------------------------------
     # Camera Models
     # --------------------------------------------------
-    src/CameraModels/Pinhole.cpp
-    src/CameraModels/KannalaBrandt8.cpp
+    src/CameraModels/Pinhole.cc
+    src/CameraModels/KannalaBrandt8.cc
+    src/CameraModels/GeometricCamera.cc
 
     # --------------------------------------------------
     # Frame / Geometry
@@ -307,15 +254,14 @@ set(VIO_CORE_SOURCES
     # Optimization（Ceres）
     # --------------------------------------------------
     src/Optimizer.cc
-    src/MLPnPsolver.cpp
+    src/MLPnPsolver.cc
     src/Sim3Solver.cc
 
     # --------------------------------------------------
-    # IMU（类型、预积分与 Ceres 残差因子）
+    # IMU（类型与 Ceres 残差因子）
     # --------------------------------------------------
     src/ImuTypes.cc
-    src/IMUPreintegration.cpp
-    src/IMUFactor.cpp
+    src/IMUFactor.cc
 
     # --------------------------------------------------
     # 2D Frame Drawer（供前端显示帧特征）
@@ -451,11 +397,6 @@ if(ENABLE_QT_GUI)
         )
     else()
         set(VIO_QT_LIBS Qt5::Widgets)
-        # 若 Qt5 代码中使用了旧版 QGLWidget，自动补全链接 Qt5::OpenGL
-        find_package(Qt5 QUIET COMPONENTS OpenGL)
-        if(TARGET Qt5::OpenGL)
-            list(APPEND VIO_QT_LIBS Qt5::OpenGL)
-        endif()
     endif()
 
     find_package(OpenGL REQUIRED)
@@ -489,8 +430,6 @@ if(ENABLE_QT_GUI)
 
     set_target_properties(VIO PROPERTIES
         AUTOMOC ON
-        AUTOUIC ON
-        AUTORCC ON
     )
 
     set(QT_GUI_STATUS "Enabled (Qt${QT_VERSION_MAJOR}, integrated into bin/VIO)")
@@ -525,8 +464,7 @@ message(STATUS "OpenCV:    ${OpenCV_VERSION}")
 message(STATUS "Eigen:     ${Eigen3_VERSION}")
 message(STATUS "Ceres:     ${Ceres_VERSION}")
 message(STATUS "Sophus:    ${SOPHUS_STATUS}")
-message(STATUS "DBoW3:     ${DBOW3_STATUS}")
-message(STATUS "Map IO:    ${MAP_IO_STATUS}")
+message(STATUS "DBoW3:     Enabled")
 message(STATUS "Qt GUI:    ${QT_GUI_STATUS}")
 message(STATUS "C++:       ${CMAKE_CXX_STANDARD}")
 message(STATUS "Build:     ${CMAKE_BUILD_TYPE}")
