@@ -227,7 +227,6 @@ set(VIO_CORE_SOURCES
     # --------------------------------------------------
     src/CameraModels/Pinhole.cc
     src/CameraModels/KannalaBrandt8.cc
-    src/CameraModels/GeometricCamera.cc
 
     # --------------------------------------------------
     # Frame / Geometry

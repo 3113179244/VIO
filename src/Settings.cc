@@ -1,4 +1,5 @@
 #include "Settings.h"
+#include <Eigen/LU>
 
 #include <cmath>
 #include <stdexcept>
