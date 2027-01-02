@@ -1,65 +1,76 @@
 #include "System.h"
 
+#include "Settings.h"
+
 #include <iostream>
 
-// 当前为桩实现（Stub），用于在未接入完整 SLAM 后端时联调编译与 UI 流程
-System::System(const std::string &strVocFile,
-               const std::string &strSettingsFile,
-               const eSensor sensor,
-               const int initFr,
-               const std::string &strSequence)
+System::System(const std::string& vocabularyFile,
+               const std::string& settingsFile,
+               Sensor sensor,
+               int initFrame,
+               const std::string& sequence)
     : mSensor(sensor),
-      mStrVocabularyFilePath(strVocFile)
+      msVocabularyFilePath(vocabularyFile)
 {
-    (void)initFr;
-    (void)strSequence;
-    settings_ = new Settings(strSettingsFile);
-    std::cout << "[Stub] System initialized." << std::endl;
-}
+    (void)initFrame;
+    (void)sequence;
 
+    mpSettings = std::make_unique<Settings>(settingsFile);
+    std::cout << "[INFO][System] [Stub] System initialized." << std::endl;
+}
 
 System::~System()
 {
     Shutdown();
-    delete settings_;
-    settings_ = nullptr;
 }
 
-// 桩实现默认不缩放输入图像
-float System::GetImageScale()
+float System::GetImageScale() const
 {
+    // 桩实现默认不缩放输入图像
     return 1.0f;
 }
 
-// 实现直接返回单位位姿
-Sophus::SE3f System::TrackMonocular(const cv::Mat &im,
-                                    const double &timestamp,
-                                    const std::vector<IMUType> &vImuMeas,
-                                    std::string filename)
+Sophus::SE3f System::TrackMonocular(
+    const cv::Mat& image,
+    double timestamp,
+    const std::vector<ImuType>& imuMeasurements,
+    const std::string& filename)
 {
-    (void)im;
     (void)timestamp;
-    (void)vImuMeas;
+    (void)imuMeasurements;
     (void)filename;
+
+    if (image.empty())
+    {
+        std::cerr << "[ERROR][System] Input image is empty." << std::endl;
+        return Sophus::SE3f();
+    }
+
+    // 桩实现暂返回单位位姿
     return Sophus::SE3f();
 }
 
-// 幂等关闭，避免重复打印或重复释放
 void System::Shutdown()
 {
-    if (mbShutDown)
+    // 原子交换保证多线程下关闭动作幂等
+    if (mbShutDown.exchange(true))
         return;
 
-    mbShutDown = true;
-    std::cout << "[Stub] System shutdown." << std::endl;
+    std::cout << "[INFO][System] [Stub] System shutdown." << std::endl;
 }
 
-void System::SaveTrajectoryEuRoC(const std::string &filename)
+bool System::IsShutDown() const
 {
-    std::cout << "[Stub] Skip saving trajectory to: " << filename << std::endl;
+    return mbShutDown.load();
 }
 
-void System::SaveKeyFrameTrajectoryEuRoC(const std::string &filename)
+void System::SaveTrajectoryEuRoC(const std::string& filename)
 {
-    std::cout << "[Stub] Skip saving keyframe trajectory to: " << filename << std::endl;
+    std::cout << "[INFO][System] [Stub] Skip saving trajectory to: " << filename << std::endl;
+}
+
+void System::SaveKeyFrameTrajectoryEuRoC(const std::string& filename)
+{
+    std::cout << "[INFO][System] [Stub] Skip saving keyframe trajectory to: "
+              << filename << std::endl;
 }

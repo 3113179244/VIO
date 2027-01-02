@@ -7,22 +7,16 @@ project(VIO LANGUAGES CXX)
 # ==================================================
 
 option(ENABLE_QT_GUI
-       "Enable Qt GUI (integrated from QT/)"
+       "Enable Qt GUI (integrated as vio_viewer target from QT/)"
        ON)
 
 
 # ==================================================
-# C++ Configuration（C++ 标准与默认构建类型）
+# Default Build Type & Compile Commands
 # ==================================================
 
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-
-# 生成 compile_commands.json 供 clangd / IDE 使用
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# 单配置生成器未指定构建类型时默认为 Release
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
     set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS
@@ -31,7 +25,7 @@ endif()
 
 
 # ==================================================
-# Output Directories（产物输出至构建目录，避免污染源码树）
+# Output Directories
 # ==================================================
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
@@ -40,7 +34,7 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
 
 # ==================================================
-# Extra Dependencies（汇总可选/回退依赖）
+# Extra Dependencies
 # ==================================================
 
 set(VIO_EXTRA_INCLUDE_DIRS "")
@@ -50,7 +44,7 @@ set(VIO_RPATH_DIRS "")
 
 
 # ==================================================
-# OpenCV（图像处理与特征提取）
+# OpenCV / Eigen / Ceres / Threads
 # ==================================================
 
 find_package(OpenCV REQUIRED COMPONENTS
@@ -61,100 +55,62 @@ find_package(OpenCV REQUIRED COMPONENTS
     calib3d
 )
 
-
-# ==================================================
-# Eigen（线性代数库）
-# ==================================================
-
 find_package(Eigen3 3.3 REQUIRED NO_MODULE)
-
-
-# ==================================================
-# Ceres（唯一非线性优化后端，不依赖 g2o）
-# ==================================================
-
 find_package(Ceres REQUIRED)
-
-
-# ==================================================
-# Threads（多线程支持）
-# ==================================================
-
 find_package(Threads REQUIRED)
 
 
 # ==================================================
-# Sophus（李群/李代数）
-# 优先查找系统 Config 包，失败则回退到 Thirdparty/Sophus
+# Sophus（优先系统包，失败回退到 Thirdparty/Sophus）
 # ==================================================
 
 find_package(Sophus CONFIG QUIET)
 
 if(TARGET Sophus::Sophus)
-
     set(SOPHUS_STATUS "System (Sophus::Sophus)")
     list(APPEND VIO_EXTRA_LIBS Sophus::Sophus)
-
 elseif(TARGET Sophus)
-
     set(SOPHUS_STATUS "System (Sophus)")
     list(APPEND VIO_EXTRA_LIBS Sophus)
-
 elseif(Sophus_FOUND AND Sophus_INCLUDE_DIRS)
-
     set(SOPHUS_STATUS "System (${Sophus_INCLUDE_DIRS})")
     list(APPEND VIO_EXTRA_INCLUDE_DIRS ${Sophus_INCLUDE_DIRS})
-
 elseif(EXISTS "${PROJECT_SOURCE_DIR}/Thirdparty/Sophus/sophus/se3.hpp")
-
     set(SOPHUS_STATUS "Thirdparty/Sophus")
     list(APPEND VIO_EXTRA_INCLUDE_DIRS "${PROJECT_SOURCE_DIR}/Thirdparty/Sophus")
 
-    # 新版 Sophus 默认依赖 fmt；未找到时回退基础日志模式
     find_package(fmt QUIET)
-
     if(TARGET fmt::fmt)
         list(APPEND VIO_EXTRA_LIBS fmt::fmt)
     else()
         list(APPEND VIO_COMPILE_DEFS SOPHUS_USE_BASIC_LOGGING=1)
     endif()
-
 else()
-
-    message(FATAL_ERROR "Sophus not found!")
-
+    message(FATAL_ERROR "[ERROR][CMake] Sophus not found!")
 endif()
 
 
 # ==================================================
-# DBoW3（位置识别 / 重定位 / 回环检测，强制启用）
+# DBoW3（位置识别 / 重定位 / 回环检测）
 # ==================================================
 
 find_package(DBoW3 QUIET CONFIG)
 
 if(TARGET DBoW3::DBoW3)
-
     list(APPEND VIO_EXTRA_LIBS DBoW3::DBoW3)
-
 elseif(TARGET DBoW3)
-
     list(APPEND VIO_EXTRA_LIBS DBoW3)
-
 elseif(DBoW3_FOUND AND DBoW3_LIBRARIES)
-
     list(APPEND VIO_EXTRA_INCLUDE_DIRS ${DBoW3_INCLUDE_DIRS})
     list(APPEND VIO_EXTRA_LIBS ${DBoW3_LIBRARIES})
 
-    # 为非默认安装路径的动态库提取 RPATH
     foreach(_lib IN LISTS DBoW3_LIBRARIES)
         if(IS_ABSOLUTE "${_lib}" AND EXISTS "${_lib}")
             get_filename_component(_lib_dir "${_lib}" DIRECTORY)
             list(APPEND VIO_RPATH_DIRS "${_lib_dir}")
         endif()
     endforeach()
-
 else()
-
     set(DBOW3_LOCAL_ROOT "${PROJECT_SOURCE_DIR}/Thirdparty/DBoW3")
 
     set(_DBOW3_LIB_HINTS
@@ -183,110 +139,73 @@ else()
     )
 
     if(DBOW3_INCLUDE_DIR AND DBOW3_LIBRARY)
-
         list(APPEND VIO_EXTRA_INCLUDE_DIRS "${DBOW3_INCLUDE_DIR}")
         list(APPEND VIO_EXTRA_LIBS "${DBOW3_LIBRARY}")
 
         get_filename_component(DBOW3_LIB_DIR "${DBOW3_LIBRARY}" DIRECTORY)
         list(APPEND VIO_RPATH_DIRS "${DBOW3_LIB_DIR}")
-
     else()
-
         message(FATAL_ERROR
-            "DBoW3 not found! "
-            "Please install DBoW3 or place it under Thirdparty/DBoW3."
-        )
-
+            "[ERROR][CMake] DBoW3 not found! "
+            "Please install DBoW3 or place it under Thirdparty/DBoW3.")
     endif()
-
 endif()
 
 
 # ==================================================
-# VIO Core Sources
+# VIO Core Sources（仅收录已实现源文件，占位模块实现后取消注释）
 # ==================================================
 
 set(VIO_CORE_SOURCES
-
-    # --------------------------------------------------
     # System / Settings
-    # --------------------------------------------------
     src/System.cc
     src/Settings.cc
 
-    # --------------------------------------------------
-    # Map
-    # --------------------------------------------------
-    src/Map.cc
-    src/MapPoint.cc
-    src/KeyFrame.cc
-    src/KeyFrameDatabase.cc
-
-    # --------------------------------------------------
     # Camera Models
-    # --------------------------------------------------
     src/CameraModels/Pinhole.cc
     src/CameraModels/KannalaBrandt8.cc
 
-    # --------------------------------------------------
-    # Frame / Geometry
-    # --------------------------------------------------
-    src/Frame.cc
-    src/Converter.cc
-    src/GeometricTools.cc
-    src/TwoViewReconstruction.cc
-
-    # --------------------------------------------------
-    # ORB Features
-    # --------------------------------------------------
-    src/ORBextractor.cc
-    src/ORBmatcher.cc
-
-    # --------------------------------------------------
-    # Tracking / Mapping
-    # --------------------------------------------------
-    src/Tracking.cc
-    src/LocalMapping.cc
-    src/LoopClosing.cc
-
-    # --------------------------------------------------
-    # Optimization（Ceres）
-    # --------------------------------------------------
-    src/Optimizer.cc
-    src/MLPnPsolver.cc
-    src/Sim3Solver.cc
-
-    # --------------------------------------------------
-    # IMU（类型与 Ceres 残差因子）
-    # --------------------------------------------------
-    src/ImuTypes.cc
-    src/IMUFactor.cc
-
-    # --------------------------------------------------
-    # 2D Frame Drawer（供前端显示帧特征）
-    # --------------------------------------------------
-    src/FrameDrawer.cc
-
+    # 待实现占位模块（实现时取消注释，并建议统一 ImuFactor 与 ImuTypes 大小写）
+    # src/Map.cc
+    # src/MapPoint.cc
+    # src/KeyFrame.cc
+    # src/KeyFrameDatabase.cc
+    # src/Frame.cc
+    # src/Converter.cc
+    # src/GeometricTools.cc
+    # src/TwoViewReconstruction.cc
+    # src/ORBextractor.cc
+    # src/ORBmatcher.cc
+    # src/Tracking.cc
+    # src/LocalMapping.cc
+    # src/LoopClosing.cc
+    # src/Optimizer.cc
+    # src/MLPnPsolver.cc
+    # src/Sim3Solver.cc
+    # src/ImuTypes.cc
+    # src/IMUFactor.cc
+    # src/FrameDrawer.cc
 )
 
-# 配置阶段提前校验源文件是否存在
 foreach(_source IN LISTS VIO_CORE_SOURCES)
     if(NOT EXISTS "${PROJECT_SOURCE_DIR}/${_source}")
-        message(FATAL_ERROR "Source file does not exist: ${_source}")
+        message(FATAL_ERROR "[ERROR][CMake] Source file does not exist: ${_source}")
     endif()
 endforeach()
 
 
 # ==================================================
-# VIO Core Library
+# VIO Core Library Target
 # ==================================================
 
 add_library(vio_core
     ${VIO_CORE_SOURCES}
 )
 
-# 仅对库目标开启 PIC，方便后续被动态库/插件链接
+target_compile_features(vio_core PUBLIC cxx_std_17)
+
 set_target_properties(vio_core PROPERTIES
+    CXX_EXTENSIONS OFF
     POSITION_INDEPENDENT_CODE ON
 )
 
@@ -295,7 +214,6 @@ target_include_directories(vio_core
         "${PROJECT_SOURCE_DIR}/include"
 )
 
-# 第三方头文件标为 SYSTEM，屏蔽外部头文件在严格警告下的噪声
 target_include_directories(vio_core
     SYSTEM PUBLIC
         ${OpenCV_INCLUDE_DIRS}
@@ -312,10 +230,7 @@ target_link_libraries(vio_core
 )
 
 if(VIO_COMPILE_DEFS)
-    target_compile_definitions(vio_core
-        PUBLIC
-            ${VIO_COMPILE_DEFS}
-    )
+    target_compile_definitions(vio_core PUBLIC ${VIO_COMPILE_DEFS})
 endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -329,61 +244,12 @@ endif()
 
 
 # ==================================================
-# Main Executable
-# ==================================================
-
-add_executable(VIO
-    src/main.cc
-)
-
-target_link_libraries(VIO
-    PRIVATE
-        vio_core
-)
-
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    # 不强加 -Wpedantic，避免部分 Qt 头文件产生额外警告
-    target_compile_options(VIO
-        PRIVATE
-            -Wall
-            -Wextra
-    )
-endif()
-
-
-# ==================================================
-# Runtime Library Path（构建期与安装期 RPATH）
-# ==================================================
-
-if(VIO_RPATH_DIRS)
-    list(REMOVE_DUPLICATES VIO_RPATH_DIRS)
-endif()
-
-set(VIO_BIN_RPATH "$ORIGIN/../lib" ${VIO_RPATH_DIRS})
-
-# 仅在 vio_core 编译为动态库（如 -DBUILD_SHARED_LIBS=ON）时设置 RPATH
-get_target_property(_vio_core_type vio_core TYPE)
-if(_vio_core_type STREQUAL "SHARED_LIBRARY")
-    set_target_properties(vio_core PROPERTIES
-        BUILD_RPATH "${VIO_RPATH_DIRS}"
-        INSTALL_RPATH "$ORIGIN"
-    )
-endif()
-
-set_target_properties(VIO PROPERTIES
-    BUILD_RPATH "${VIO_BIN_RPATH}"
-    INSTALL_RPATH "$ORIGIN/../lib"
-)
-
-
-# ==================================================
-# Qt GUI（可选，直接集成到 bin/VIO，替代 Pangolin）
+# Qt GUI Target（独立静态库 vio_viewer，不污染 vio_core）
 # ==================================================
 
 set(QT_GUI_STATUS "Disabled (Headless)")
 
 if(ENABLE_QT_GUI)
-
     find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Widgets)
     find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets)
 
@@ -403,41 +269,124 @@ if(ENABLE_QT_GUI)
     set(VIO_GUI_DIR "${PROJECT_SOURCE_DIR}/QT")
 
     set(VIO_GUI_SOURCES
-        "${VIO_GUI_DIR}/Viewer.h"           # 主窗口：整体布局、状态栏、按钮与 30Hz 定时器
-        "${VIO_GUI_DIR}/Viewer.cc"          # 主窗口实现（对应原 MainWindow）
-        "${VIO_GUI_DIR}/MapDrawer.h"        # 3D 渲染控件：地图点、关键帧、轨迹与视角交互
-        "${VIO_GUI_DIR}/MapDrawer.cc"       # 3D OpenGL 绘制实现（对应原 MapGLWidget）
-        "${VIO_GUI_DIR}/ImageViewer.h"      # 2D 图像控件：显示带特征点的跟踪帧画面
-        "${VIO_GUI_DIR}/ImageViewer.cc"     # 2D 图像绘制与 Mat->QImage 转换（对应原 ImageViewWidget）
-        "${VIO_GUI_DIR}/ViewerAdapter.h"    # 数据适配层：供算法线程推送帧与地图数据
-        "${VIO_GUI_DIR}/ViewerAdapter.cc"   # 适配层实现，打包 Telemetry 写入中转站（对应原 VioAdapter）
-        "${VIO_GUI_DIR}/ViewerData.h"       # 线程安全中转站：快照数据、状态枚举与控制回调（对应原 VisualDataBridge）
+        "${VIO_GUI_DIR}/Viewer.h"
+        "${VIO_GUI_DIR}/Viewer.cc"
+        "${VIO_GUI_DIR}/MapDrawer.h"
+        "${VIO_GUI_DIR}/MapDrawer.cc"
+        "${VIO_GUI_DIR}/ImageViewer.h"
+        "${VIO_GUI_DIR}/ImageViewer.cc"
+        "${VIO_GUI_DIR}/ViewerAdapter.h"
+        "${VIO_GUI_DIR}/ViewerAdapter.cc"
+        "${VIO_GUI_DIR}/ViewerData.h"
     )
 
     foreach(_source IN LISTS VIO_GUI_SOURCES)
         if(NOT EXISTS "${_source}")
             message(FATAL_ERROR
-                "Qt GUI source file does not exist: ${_source}\n"
+                "[ERROR][CMake] Qt GUI source file does not exist: ${_source}\n"
                 "Check the QT/ directory or configure with -DENABLE_QT_GUI=OFF.")
         endif()
     endforeach()
 
-    target_sources(VIO PRIVATE ${VIO_GUI_SOURCES})
-    target_include_directories(VIO PRIVATE "${VIO_GUI_DIR}")
-    target_link_libraries(VIO PRIVATE ${VIO_QT_LIBS} OpenGL::GL)
-    target_compile_definitions(VIO PRIVATE USE_QT_GUI)
-
-    set_target_properties(VIO PROPERTIES
-        AUTOMOC ON
+    add_library(vio_viewer STATIC
+        ${VIO_GUI_SOURCES}
     )
 
-    set(QT_GUI_STATUS "Enabled (Qt${QT_VERSION_MAJOR}, integrated into bin/VIO)")
+    target_compile_features(vio_viewer PUBLIC cxx_std_17)
 
+    set_target_properties(vio_viewer PROPERTIES
+        AUTOMOC ON
+        CXX_EXTENSIONS OFF
+        POSITION_INDEPENDENT_CODE ON
+    )
+
+    target_include_directories(vio_viewer
+        PUBLIC
+            "${VIO_GUI_DIR}"
+    )
+
+    target_include_directories(vio_viewer
+        SYSTEM PUBLIC
+            ${OpenCV_INCLUDE_DIRS}
+    )
+
+    target_link_libraries(vio_viewer
+        PUBLIC
+            ${VIO_QT_LIBS}
+            OpenGL::GL
+            Eigen3::Eigen
+            ${OpenCV_LIBS}
+    )
+
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        # 不强加 -Wpedantic，避免部分 Qt 头文件产生额外警告
+        target_compile_options(vio_viewer
+            PRIVATE
+                -Wall
+                -Wextra
+        )
+    endif()
+
+    set(QT_GUI_STATUS "Enabled (Qt${QT_VERSION_MAJOR}, target vio_viewer)")
 endif()
 
 
 # ==================================================
-# Install Rules（安装规则）
+# Main Executable Target
+# ==================================================
+
+add_executable(VIO
+    src/main.cc
+)
+
+target_compile_features(VIO PRIVATE cxx_std_17)
+set_target_properties(VIO PROPERTIES CXX_EXTENSIONS OFF)
+
+target_link_libraries(VIO
+    PRIVATE
+        vio_core
+)
+
+if(ENABLE_QT_GUI)
+    target_link_libraries(VIO PRIVATE vio_viewer)
+    target_compile_definitions(VIO PRIVATE USE_QT_GUI)
+endif()
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(VIO
+        PRIVATE
+            -Wall
+            -Wextra
+    )
+endif()
+
+
+# ==================================================
+# Runtime Library Path（构建期与安装期 RPATH）
+# ==================================================
+
+if(VIO_RPATH_DIRS)
+    list(REMOVE_DUPLICATES VIO_RPATH_DIRS)
+endif()
+
+set(VIO_BIN_RPATH "$ORIGIN/../lib" ${VIO_RPATH_DIRS})
+
+get_target_property(_vio_core_type vio_core TYPE)
+if(_vio_core_type STREQUAL "SHARED_LIBRARY")
+    set_target_properties(vio_core PROPERTIES
+        BUILD_RPATH "${VIO_RPATH_DIRS}"
+        INSTALL_RPATH "$ORIGIN"
+    )
+endif()
+
+set_target_properties(VIO PROPERTIES
+    BUILD_RPATH "${VIO_BIN_RPATH}"
+    INSTALL_RPATH "$ORIGIN/../lib"
+)
+
+
+# ==================================================
+# Install Rules
 # ==================================================
 
 include(GNUInstallDirs)
@@ -465,7 +414,7 @@ message(STATUS "Ceres:     ${Ceres_VERSION}")
 message(STATUS "Sophus:    ${SOPHUS_STATUS}")
 message(STATUS "DBoW3:     Enabled")
 message(STATUS "Qt GUI:    ${QT_GUI_STATUS}")
-message(STATUS "C++:       ${CMAKE_CXX_STANDARD}")
+message(STATUS "C++:       17 (target_compile_features)")
 message(STATUS "Build:     ${CMAKE_BUILD_TYPE}")
 message(STATUS "Output:    ${CMAKE_BINARY_DIR}")
 message(STATUS "Backend:   Ceres (no g2o)")

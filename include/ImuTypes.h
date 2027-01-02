@@ -1,21 +1,59 @@
-#ifndef IMUTYPES_H
-#define IMUTYPES_H
+#ifndef VIO_IMUTYPES_H
+#define VIO_IMUTYPES_H
 
-#include <opencv2/core/core.hpp>
+#include <opencv2/core.hpp>
 
-class IMUType
+/**
+ * @brief 单帧 IMU 原始测量数据（定义在机体/IMU 坐标系 B 下）。
+ */
+class ImuType
 {
 public:
-    IMUType(float acc_x, float acc_y, float acc_z,
-            float ang_vel_x, float ang_vel_y, float ang_vel_z,
+    /**
+     * @brief 构造单帧 IMU 测量数据。
+     * @param accX 线加速度 x 分量（m/s^2）。
+     * @param accY 线加速度 y 分量（m/s^2）。
+     * @param accZ 线加速度 z 分量（m/s^2）。
+     * @param angVelX 角速度 x 分量（rad/s）。
+     * @param angVelY 角速度 y 分量（rad/s）。
+     * @param angVelZ 角速度 z 分量（rad/s）。
+     * @param timestamp 测量时间戳（s）。
+     */
+    ImuType(float accX,
+            float accY,
+            float accZ,
+            float angVelX,
+            float angVelY,
+            float angVelZ,
             double timestamp)
-        : a(acc_x, acc_y, acc_z),
-          w(ang_vel_x, ang_vel_y, ang_vel_z),
-          t(timestamp) {}
+        : mAcc(accX, accY, accZ),
+          mGyro(angVelX, angVelY, angVelZ),
+          mTimestamp(timestamp)
+    {
+    }
 
-    cv::Point3f a;  // 加速度 (m/s^2)
-    cv::Point3f w;  // 角速度 (rad/s)
-    double t;       // 时间戳 (s)
+    /**
+     * @brief 获取线加速度测量值（B 系，单位：m/s^2）。
+     * @return 加速度三维向量的只读引用。
+     */
+    const cv::Point3f& GetAcc() const { return mAcc; }
+
+    /**
+     * @brief 获取角速度测量值（B 系，单位：rad/s）。
+     * @return 角速度三维向量的只读引用。
+     */
+    const cv::Point3f& GetGyro() const { return mGyro; }
+
+    /**
+     * @brief 获取 IMU 测量时间戳（单位：s）。
+     * @return 秒级时间戳。
+     */
+    double GetTimestamp() const { return mTimestamp; }
+
+private:
+    cv::Point3f mAcc{0.0f, 0.0f, 0.0f};
+    cv::Point3f mGyro{0.0f, 0.0f, 0.0f};
+    double mTimestamp = 0.0;
 };
 
-#endif // IMUTYPES_H
+#endif  // VIO_IMUTYPES_H

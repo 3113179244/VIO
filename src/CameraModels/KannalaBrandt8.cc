@@ -5,12 +5,13 @@
 #include <limits>
 #include <stdexcept>
 
-constexpr double kEpsilon = 1e-12;
-constexpr double kPi = 3.14159265358979323846;
-
-// ------------------------------------------------------------
-// Constructor
-// ------------------------------------------------------------
+static constexpr double kEpsilon = 1e-12;
+static constexpr double kPi = 3.14159265358979323846;
+static constexpr int kMonotonicCheckSamples = 100;
+static constexpr int kMaxNewtonIterations = 50;
+static constexpr double kNewtonTolerance = 1e-12;
+static constexpr double kFinalThetaTolerance = 1e-9;
+static constexpr double kMaxThetaDTolerance = 1e-10;
 
 KannalaBrandt8::KannalaBrandt8(
     double fx,
@@ -46,95 +47,76 @@ KannalaBrandt8::KannalaBrandt8(
         !std::isfinite(maxTheta))
     {
         throw std::invalid_argument(
-            "KannalaBrandt8: Invalid camera parameters.");
+            "[ERROR][KannalaBrandt8] Non-finite camera parameters.");
     }
 
     if (fx <= 0.0 || fy <= 0.0)
     {
         throw std::invalid_argument(
-            "KannalaBrandt8: Focal length must be positive.");
-    }
-
-    if (width <= 0 || height <= 0)
-    {
-        throw std::invalid_argument(
-            "KannalaBrandt8: Invalid image size.");
+            "[ERROR][KannalaBrandt8] Focal lengths must be positive.");
     }
 
     if (maxTheta <= 0.0 || maxTheta > kPi)
     {
         throw std::invalid_argument(
-            "KannalaBrandt8: Invalid maximum viewing angle.");
+            "[ERROR][KannalaBrandt8] maxTheta must be in (0, pi].");
     }
 
-    // 检查畸变模型在 [0, maxTheta] 内是否单调递增，确保反投影有唯一解
-    constexpr int kSamples = 100;
-    for (int i = 1; i <= kSamples; ++i)
+    // 采样检查畸变函数导数在 [0, maxTheta] 上为正，确保反投影有唯一解
+    for (int i = 1; i <= kMonotonicCheckSamples; ++i)
     {
-        const double t = maxTheta * static_cast<double>(i) / static_cast<double>(kSamples);
+        const double t =
+            maxTheta * static_cast<double>(i) / static_cast<double>(kMonotonicCheckSamples);
         const double t2 = t * t;
         const double t4 = t2 * t2;
         const double t6 = t4 * t2;
         const double t8 = t4 * t4;
 
-        const double deriv = 1.0
-                           + 3.0 * mK1 * t2
-                           + 5.0 * mK2 * t4
-                           + 7.0 * mK3 * t6
-                           + 9.0 * mK4 * t8;
+        const double deriv = 1.0 +
+                             3.0 * mK1 * t2 +
+                             5.0 * mK2 * t4 +
+                             7.0 * mK3 * t6 +
+                             9.0 * mK4 * t8;
 
         if (!std::isfinite(deriv) || deriv <= 0.0)
         {
             throw std::invalid_argument(
-                "KannalaBrandt8: Distortion model is not monotonic within maxTheta.");
+                "[ERROR][KannalaBrandt8] Distortion polynomial is not monotonic within maxTheta.");
         }
     }
 }
 
-// ------------------------------------------------------------
-// Project
-//
-// 3D camera coordinate -> 2D pixel coordinate
-// r       = sqrt(X^2 + Y^2)
-// theta   = atan2(r, Z)
-// theta_d = theta + k1*theta^3 + k2*theta^5 + k3*theta^7 + k4*theta^9
-// u = fx * theta_d * X/r + cx
-// v = fy * theta_d * Y/r + cy
-// ------------------------------------------------------------
-
-bool KannalaBrandt8::project(
-    const Eigen::Vector3d &point,
-    Eigen::Vector2d &pixel) const
+Eigen::Vector2d KannalaBrandt8::Project(const Eigen::Vector3d &point) const
 {
+    const Eigen::Vector2d invalidPixel =
+        Eigen::Vector2d::Constant(std::numeric_limits<double>::quiet_NaN());
+
     if (!point.allFinite())
-        return false;
+        return invalidPixel;
 
-    const double X = point.x();
-    const double Y = point.y();
-    const double Z = point.z();
+    const double x = point.x();
+    const double y = point.y();
+    const double z = point.z();
 
-    const double r = std::sqrt(X * X + Y * Y);
+    const double r = std::sqrt(x * x + y * y);
     const double norm = point.norm();
 
     if (!std::isfinite(norm) || norm < kEpsilon)
-        return false;
+        return invalidPixel;
 
     // 光轴方向的特殊情况
     if (r < kEpsilon)
     {
-        if (Z > 0.0)
-        {
-            pixel.x() = mCx;
-            pixel.y() = mCy;
-            return true;
-        }
-        // 负光轴没有唯一的方位角
-        return false;
+        if (z > 0.0)
+            return Eigen::Vector2d(mCx, mCy);
+
+        // 负光轴没有唯一方位角
+        return invalidPixel;
     }
 
-    const double theta = std::atan2(r, Z);
+    const double theta = std::atan2(r, z);
     if (theta > mMaxTheta)
-        return false;
+        return invalidPixel;
 
     const double theta2 = theta * theta;
     const double theta3 = theta2 * theta;
@@ -142,29 +124,18 @@ bool KannalaBrandt8::project(
     const double theta7 = theta5 * theta2;
     const double theta9 = theta7 * theta2;
 
-    const double thetaD =
-        theta
-        + mK1 * theta3
-        + mK2 * theta5
-        + mK3 * theta7
-        + mK4 * theta9;
+    const double thetaD = theta +
+                          mK1 * theta3 +
+                          mK2 * theta5 +
+                          mK3 * theta7 +
+                          mK4 * theta9;
 
     const double scale = thetaD / r;
-    pixel.x() = mFx * scale * X + mCx;
-    pixel.y() = mFy * scale * Y + mCy;
-
-    return pixel.allFinite();
+    const Eigen::Vector2d pixel(mFx * scale * x + mCx, mFy * scale * y + mCy);
+    return pixel.allFinite() ? pixel : invalidPixel;
 }
 
-// ------------------------------------------------------------
-// Solve Theta
-//
-// 使用带区间保护的牛顿迭代法求解 theta
-// ------------------------------------------------------------
-
-bool KannalaBrandt8::solveTheta(
-    double thetaD,
-    double &theta) const
+bool KannalaBrandt8::SolveTheta(double thetaD, double &theta) const
 {
     if (!std::isfinite(thetaD) || thetaD < 0.0)
         return false;
@@ -183,11 +154,11 @@ bool KannalaBrandt8::solveTheta(
         const double t7 = t5 * t2;
         const double t9 = t7 * t2;
 
-        return t
-             + mK1 * t3
-             + mK2 * t5
-             + mK3 * t7
-             + mK4 * t9;
+        return t +
+               mK1 * t3 +
+               mK2 * t5 +
+               mK3 * t7 +
+               mK4 * t9;
     };
 
     auto derivative = [this](double t) -> double
@@ -197,17 +168,17 @@ bool KannalaBrandt8::solveTheta(
         const double t6 = t4 * t2;
         const double t8 = t4 * t4;
 
-        return 1.0
-             + 3.0 * mK1 * t2
-             + 5.0 * mK2 * t4
-             + 7.0 * mK3 * t6
-             + 9.0 * mK4 * t8;
+        return 1.0 +
+               3.0 * mK1 * t2 +
+               5.0 * mK2 * t4 +
+               7.0 * mK3 * t6 +
+               9.0 * mK4 * t8;
     };
 
     const double maxDistortedTheta = distortion(mMaxTheta);
     if (!std::isfinite(maxDistortedTheta) ||
         maxDistortedTheta <= 0.0 ||
-        thetaD > maxDistortedTheta + 1e-10)
+        thetaD > maxDistortedTheta + kMaxThetaDTolerance)
     {
         return false;
     }
@@ -216,10 +187,7 @@ bool KannalaBrandt8::solveTheta(
     double upper = mMaxTheta;
     double current = std::min(thetaD, mMaxTheta);
 
-    constexpr int kMaxIterations = 50;
-    constexpr double kTolerance = 1e-12;
-
-    for (int i = 0; i < kMaxIterations; ++i)
+    for (int i = 0; i < kMaxNewtonIterations; ++i)
     {
         const double value = distortion(current);
         const double error = value - thetaD;
@@ -227,7 +195,7 @@ bool KannalaBrandt8::solveTheta(
         if (!std::isfinite(error))
             return false;
 
-        if (std::abs(error) < kTolerance)
+        if (std::abs(error) < kNewtonTolerance)
         {
             theta = current;
             return true;
@@ -242,196 +210,150 @@ bool KannalaBrandt8::solveTheta(
         double next = std::numeric_limits<double>::quiet_NaN();
 
         if (std::isfinite(deriv) && deriv > kEpsilon)
-        {
             next = current - error / deriv;
-        }
 
-        // 牛顿步越界时回退到二分法
+        // 牛顿步越界时回退到二分法，保证收敛
         if (!std::isfinite(next) || next <= lower || next >= upper)
-        {
             next = 0.5 * (lower + upper);
-        }
 
         current = next;
     }
 
     const double finalError = distortion(current) - thetaD;
-    if (!std::isfinite(finalError) || std::abs(finalError) > 1e-9)
+    if (!std::isfinite(finalError) || std::abs(finalError) > kFinalThetaTolerance)
         return false;
 
     theta = current;
     return true;
 }
 
-// ------------------------------------------------------------
-// Unproject
-//
-// 2D pixel coordinate -> 3D unit bearing vector
-// ------------------------------------------------------------
-
-bool KannalaBrandt8::unproject(
-    const Eigen::Vector2d &pixel,
-    Eigen::Vector3d &bearing) const
+Eigen::Vector3d KannalaBrandt8::Unproject(const Eigen::Vector2d &pixel) const
 {
+    const Eigen::Vector3d invalidBearing =
+        Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
+
     if (!pixel.allFinite())
-        return false;
+        return invalidBearing;
 
     const double xD = (pixel.x() - mCx) / mFx;
     const double yD = (pixel.y() - mCy) / mFy;
     const double rhoD = std::sqrt(xD * xD + yD * yD);
 
-    // 图像中心特殊情况
+    // 图像主点处对应正光轴单位向量
     if (rhoD < kEpsilon)
-    {
-        bearing = Eigen::Vector3d(0.0, 0.0, 1.0);
-        return true;
-    }
+        return Eigen::Vector3d(0.0, 0.0, 1.0);
 
     double theta = 0.0;
-    if (!solveTheta(rhoD, theta))
-        return false;
+    if (!SolveTheta(rhoD, theta))
+        return invalidBearing;
 
     const double sinTheta = std::sin(theta);
     const double cosTheta = std::cos(theta);
     const double invRhoD = 1.0 / rhoD;
 
-    bearing.x() = sinTheta * xD * invRhoD;
-    bearing.y() = sinTheta * yD * invRhoD;
-    bearing.z() = cosTheta;
+    Eigen::Vector3d bearing(
+        sinTheta * xD * invRhoD,
+        sinTheta * yD * invRhoD,
+        cosTheta);
 
     const double norm = bearing.norm();
     if (!std::isfinite(norm) || norm < kEpsilon)
-        return false;
+        return invalidBearing;
 
-    bearing.normalize();
-    return bearing.allFinite();
+    bearing /= norm;
+    return bearing.allFinite() ? bearing : invalidBearing;
 }
 
-// ------------------------------------------------------------
-// Project Jacobian
-//
-// J = d(u, v) / d(X, Y, Z)
-// ------------------------------------------------------------
-
-bool KannalaBrandt8::projectJacobian(
-    const Eigen::Vector3d &point,
-    Eigen::Matrix<double, 2, 3> &J) const
+Eigen::Matrix<double, 2, 3> KannalaBrandt8::ProjectJacobian(
+    const Eigen::Vector3d &point) const
 {
-    J.setZero();
+    const Eigen::Matrix<double, 2, 3> invalidJacobian =
+        Eigen::Matrix<double, 2, 3>::Constant(std::numeric_limits<double>::quiet_NaN());
 
     if (!point.allFinite())
-        return false;
+        return invalidJacobian;
 
-    const double X = point.x();
-    const double Y = point.y();
-    const double Z = point.z();
+    const double x = point.x();
+    const double y = point.y();
+    const double z = point.z();
 
-    const double r2 = X * X + Y * Y;
+    const double r2 = x * x + y * y;
     const double r = std::sqrt(r2);
-    const double norm2 = r2 + Z * Z;
+    const double norm2 = r2 + z * z;
 
     if (!std::isfinite(norm2) || norm2 < kEpsilon * kEpsilon)
-        return false;
+        return invalidJacobian;
 
-    // 光轴方向特殊情况
+    Eigen::Matrix<double, 2, 3> jacobian = Eigen::Matrix<double, 2, 3>::Zero();
+
+    // 光轴附近一阶近似退化为针孔雅可比
     if (r < kEpsilon)
     {
-        if (Z <= 0.0)
-            return false;
+        if (z <= 0.0)
+            return invalidJacobian;
 
-        J(0, 0) = mFx / Z;
-        J(0, 1) = 0.0;
-        J(0, 2) = 0.0;
-
-        J(1, 0) = 0.0;
-        J(1, 1) = mFy / Z;
-        J(1, 2) = 0.0;
-
-        return J.allFinite();
+        jacobian(0, 0) = mFx / z;
+        jacobian(1, 1) = mFy / z;
+        return jacobian.allFinite() ? jacobian : invalidJacobian;
     }
 
-    const double theta = std::atan2(r, Z);
+    const double theta = std::atan2(r, z);
     if (theta > mMaxTheta)
-        return false;
+        return invalidJacobian;
 
     const double theta2 = theta * theta;
     const double theta4 = theta2 * theta2;
     const double theta6 = theta4 * theta2;
     const double theta8 = theta4 * theta4;
 
-    const double thetaD =
-        theta
-        + mK1 * theta * theta2
-        + mK2 * theta * theta4
-        + mK3 * theta * theta6
-        + mK4 * theta * theta8;
+    const double thetaD = theta +
+                          mK1 * theta * theta2 +
+                          mK2 * theta * theta4 +
+                          mK3 * theta * theta6 +
+                          mK4 * theta * theta8;
 
-    const double dThetaD =
-        1.0
-        + 3.0 * mK1 * theta2
-        + 5.0 * mK2 * theta4
-        + 7.0 * mK3 * theta6
-        + 9.0 * mK4 * theta8;
+    const double dThetaD = 1.0 +
+                           3.0 * mK1 * theta2 +
+                           5.0 * mK2 * theta4 +
+                           7.0 * mK3 * theta6 +
+                           9.0 * mK4 * theta8;
 
     if (!std::isfinite(dThetaD))
-        return false;
+        return invalidJacobian;
 
-    const double A = dThetaD * Z / norm2;
-    const double B = -dThetaD * r / norm2;
+    // d(theta_d)/dr 与 d(theta_d)/dz
+    const double dThetaDDr = dThetaD * z / norm2;
+    const double dThetaDDz = -dThetaD * r / norm2;
 
-    const double r3 = r2 * r;
     const double invR2 = 1.0 / r2;
-    const double invR3 = 1.0 / r3;
+    const double invR3 = 1.0 / (r2 * r);
 
-    // 第一行：du / d(X, Y, Z)
-    J(0, 0) = mFx * (A * X * X * invR2 + thetaD * Y * Y * invR3);
-    J(0, 1) = mFx * (A * X * Y * invR2 - thetaD * X * Y * invR3);
-    J(0, 2) = mFx * B * X / r;
+    jacobian(0, 0) = mFx * (dThetaDDr * x * x * invR2 + thetaD * y * y * invR3);
+    jacobian(0, 1) = mFx * (dThetaDDr * x * y * invR2 - thetaD * x * y * invR3);
+    jacobian(0, 2) = mFx * dThetaDDz * x / r;
 
-    // 第二行：dv / d(X, Y, Z)
-    J(1, 0) = mFy * (A * X * Y * invR2 - thetaD * X * Y * invR3);
-    J(1, 1) = mFy * (A * Y * Y * invR2 + thetaD * X * X * invR3);
-    J(1, 2) = mFy * B * Y / r;
+    jacobian(1, 0) = mFy * (dThetaDDr * x * y * invR2 - thetaD * x * y * invR3);
+    jacobian(1, 1) = mFy * (dThetaDDr * y * y * invR2 + thetaD * x * x * invR3);
+    jacobian(1, 2) = mFy * dThetaDDz * y / r;
 
-    return J.allFinite();
+    return jacobian.allFinite() ? jacobian : invalidJacobian;
 }
 
-// ------------------------------------------------------------
-// Camera type
-// ------------------------------------------------------------
-
-CameraType KannalaBrandt8::getType() const
+CameraType KannalaBrandt8::GetType() const
 {
-    return CameraType::KANNALABRANDT8;
+    return CameraType::KannalaBrandt8;
 }
 
-// ------------------------------------------------------------
-// Camera parameters: [fx, fy, cx, cy, k1, k2, k3, k4]
-// ------------------------------------------------------------
-
-std::vector<double> KannalaBrandt8::getParameters() const
+std::vector<double> KannalaBrandt8::GetParameters() const
 {
-    return {
-        mFx,
-        mFy,
-        mCx,
-        mCy,
-        mK1,
-        mK2,
-        mK3,
-        mK4
-    };
+    return {mFx, mFy, mCx, mCy, mK1, mK2, mK3, mK4};
 }
 
-// ------------------------------------------------------------
-// Intrinsic matrix K
-// ------------------------------------------------------------
-
-Eigen::Matrix3d KannalaBrandt8::toK() const
+Eigen::Matrix3d KannalaBrandt8::ToK() const
 {
     Eigen::Matrix3d K;
     K << mFx, 0.0, mCx,
-         0.0, mFy, mCy,
-         0.0, 0.0, 1.0;
+        0.0, mFy, mCy,
+        0.0, 0.0, 1.0;
     return K;
 }
