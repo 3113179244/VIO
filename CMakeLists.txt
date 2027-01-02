@@ -3,19 +3,8 @@ cmake_minimum_required(VERSION 3.16)
 project(VIO LANGUAGES CXX)
 
 # ==================================================
-# Build Options（构建选项）
+# Default Build Type
 # ==================================================
-
-option(ENABLE_QT_GUI
-       "Enable Qt GUI (integrated as vio_viewer target from QT/)"
-       ON)
-
-
-# ==================================================
-# Default Build Type & Compile Commands
-# ==================================================
-
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -228,102 +217,80 @@ if(VIO_COMPILE_DEFS)
     target_compile_definitions(vio_core PUBLIC ${VIO_COMPILE_DEFS})
 endif()
 
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(vio_core
-        PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-    )
-endif()
-
 
 # ==================================================
 # Qt GUI Target（独立静态库 vio_viewer，不污染 vio_core）
 # ==================================================
 
-set(QT_GUI_STATUS "Disabled (Headless)")
+find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Widgets)
+find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets)
 
-if(ENABLE_QT_GUI)
-    find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Widgets)
-    find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets)
-
-    if(QT_VERSION_MAJOR EQUAL 6)
-        find_package(Qt6 REQUIRED COMPONENTS OpenGL OpenGLWidgets)
-        set(VIO_QT_LIBS
-            Qt6::Widgets
-            Qt6::OpenGL
-            Qt6::OpenGLWidgets
-        )
-    else()
-        set(VIO_QT_LIBS Qt5::Widgets)
-    endif()
-
-    find_package(OpenGL REQUIRED)
-
-    set(VIO_GUI_DIR "${PROJECT_SOURCE_DIR}/QT")
-
-    set(VIO_GUI_SOURCES
-        "${VIO_GUI_DIR}/Viewer.h"
-        "${VIO_GUI_DIR}/Viewer.cc"
-        "${VIO_GUI_DIR}/MapDrawer.h"
-        "${VIO_GUI_DIR}/MapDrawer.cc"
-        "${VIO_GUI_DIR}/ImageViewer.h"
-        "${VIO_GUI_DIR}/ImageViewer.cc"
-        "${VIO_GUI_DIR}/ViewerAdapter.h"
-        "${VIO_GUI_DIR}/ViewerAdapter.cc"
-        "${VIO_GUI_DIR}/ViewerData.h"
+if(QT_VERSION_MAJOR EQUAL 6)
+    find_package(Qt6 REQUIRED COMPONENTS OpenGL OpenGLWidgets)
+    set(VIO_QT_LIBS
+        Qt6::Widgets
+        Qt6::OpenGL
+        Qt6::OpenGLWidgets
     )
-
-    foreach(_source IN LISTS VIO_GUI_SOURCES)
-        if(NOT EXISTS "${_source}")
-            message(FATAL_ERROR
-                "[ERROR][CMake] Qt GUI source file does not exist: ${_source}\n"
-                "Check the QT/ directory or configure with -DENABLE_QT_GUI=OFF.")
-        endif()
-    endforeach()
-
-    add_library(vio_viewer STATIC
-        ${VIO_GUI_SOURCES}
-    )
-
-    target_compile_features(vio_viewer PUBLIC cxx_std_17)
-
-    set_target_properties(vio_viewer PROPERTIES
-        AUTOMOC ON
-        CXX_EXTENSIONS OFF
-        POSITION_INDEPENDENT_CODE ON
-    )
-
-    target_include_directories(vio_viewer
-        PUBLIC
-            "${VIO_GUI_DIR}"
-    )
-
-    target_include_directories(vio_viewer
-        SYSTEM PUBLIC
-            ${OpenCV_INCLUDE_DIRS}
-    )
-
-    target_link_libraries(vio_viewer
-        PUBLIC
-            ${VIO_QT_LIBS}
-            OpenGL::GL
-            Eigen3::Eigen
-            ${OpenCV_LIBS}
-    )
-
-    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        # 不强加 -Wpedantic，避免部分 Qt 头文件产生额外警告
-        target_compile_options(vio_viewer
-            PRIVATE
-                -Wall
-                -Wextra
-        )
-    endif()
-
-    set(QT_GUI_STATUS "Enabled (Qt${QT_VERSION_MAJOR}, target vio_viewer)")
+else()
+    set(VIO_QT_LIBS Qt5::Widgets)
 endif()
+
+find_package(OpenGL REQUIRED)
+
+set(VIO_GUI_DIR "${PROJECT_SOURCE_DIR}/QT")
+
+set(VIO_GUI_SOURCES
+    "${VIO_GUI_DIR}/Viewer.h"
+    "${VIO_GUI_DIR}/Viewer.cc"
+    "${VIO_GUI_DIR}/MapDrawer.h"
+    "${VIO_GUI_DIR}/MapDrawer.cc"
+    "${VIO_GUI_DIR}/ImageViewer.h"
+    "${VIO_GUI_DIR}/ImageViewer.cc"
+    "${VIO_GUI_DIR}/ViewerAdapter.h"
+    "${VIO_GUI_DIR}/ViewerAdapter.cc"
+    "${VIO_GUI_DIR}/ViewerData.h"
+)
+
+foreach(_source IN LISTS VIO_GUI_SOURCES)
+    if(NOT EXISTS "${_source}")
+        message(FATAL_ERROR
+            "[ERROR][CMake] Qt GUI source file does not exist: ${_source}\n"
+            "Check the QT/ directory.")
+    endif()
+endforeach()
+
+add_library(vio_viewer STATIC
+    ${VIO_GUI_SOURCES}
+)
+
+target_compile_features(vio_viewer PUBLIC cxx_std_17)
+
+set_target_properties(vio_viewer PROPERTIES
+    AUTOMOC ON
+    CXX_EXTENSIONS OFF
+    POSITION_INDEPENDENT_CODE ON
+)
+
+target_include_directories(vio_viewer
+    PUBLIC
+        "${VIO_GUI_DIR}"
+)
+
+target_include_directories(vio_viewer
+    SYSTEM PUBLIC
+        ${OpenCV_INCLUDE_DIRS}
+)
+
+target_link_libraries(vio_viewer
+    PUBLIC
+        ${VIO_QT_LIBS}
+        OpenGL::GL
+        Eigen3::Eigen
+        ${OpenCV_LIBS}
+)
+
+set(QT_GUI_STATUS "Enabled (Qt${QT_VERSION_MAJOR}, target vio_viewer)")
 
 
 # ==================================================
@@ -340,20 +307,10 @@ set_target_properties(VIO PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(VIO
     PRIVATE
         vio_core
+        vio_viewer
 )
 
-if(ENABLE_QT_GUI)
-    target_link_libraries(VIO PRIVATE vio_viewer)
-    target_compile_definitions(VIO PRIVATE USE_QT_GUI)
-endif()
-
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(VIO
-        PRIVATE
-            -Wall
-            -Wextra
-    )
-endif()
+target_compile_definitions(VIO PRIVATE USE_QT_GUI)
 
 
 # ==================================================
