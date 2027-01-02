@@ -157,34 +157,29 @@ endif()
 # ==================================================
 
 set(VIO_CORE_SOURCES
-    # System / Settings
     src/System.cc
     src/Settings.cc
-
-    # Camera Models
     src/CameraModels/Pinhole.cc
     src/CameraModels/KannalaBrandt8.cc
-
-    # 待实现占位模块（实现时取消注释，并建议统一 ImuFactor 与 ImuTypes 大小写）
-    # src/Map.cc
-    # src/MapPoint.cc
-    # src/KeyFrame.cc
-    # src/KeyFrameDatabase.cc
-    # src/Frame.cc
-    # src/Converter.cc
-    # src/GeometricTools.cc
-    # src/TwoViewReconstruction.cc
-    # src/ORBextractor.cc
-    # src/ORBmatcher.cc
-    # src/Tracking.cc
-    # src/LocalMapping.cc
-    # src/LoopClosing.cc
-    # src/Optimizer.cc
-    # src/MLPnPsolver.cc
-    # src/Sim3Solver.cc
-    # src/ImuTypes.cc
-    # src/IMUFactor.cc
-    # src/FrameDrawer.cc
+    src/Map.cc
+    src/MapPoint.cc
+    src/KeyFrame.cc
+    src/KeyFrameDatabase.cc
+    src/Frame.cc
+    src/Converter.cc
+    src/GeometricTools.cc
+    src/TwoViewReconstruction.cc
+    src/ORBextractor.cc
+    src/ORBmatcher.cc
+    src/Tracking.cc
+    src/LocalMapping.cc
+    src/LoopClosing.cc
+    src/Optimizer.cc
+    src/MLPnPsolver.cc
+    src/Sim3Solver.cc
+    src/ImuTypes.cc
+    src/IMUFactor.cc
+    src/FrameDrawer.cc
 )
 
 foreach(_source IN LISTS VIO_CORE_SOURCES)

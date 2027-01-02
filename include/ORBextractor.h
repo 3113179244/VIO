@@ -6,7 +6,7 @@
 #include <vector>
 
 /**
- * @brief 多尺度 ORB 特征提取器（参考 ORB-SLAM3 实现，支持四叉树均匀分布与双目重叠区分区）。
+ * @brief 多尺度 ORB 特征提取器（支持四叉树均匀分布与双目重叠区分区）。
  *
  * 线程安全说明：调用 operator() 会复用并覆写内部成员 mvImagePyramid，
  * 单个实例不支持多线程并发提取；双目模式下左右目应分别持有独立的 ORBextractor 实例。
