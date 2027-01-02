@@ -1,7 +1,7 @@
 # VIO 项目代码设计规范
 
 > 本文档用于统一 VIO 项目的目录组织、C++ 编码风格、类与接口设计、数据结构、线程模型、配置管理、异常处理和代码提交规范。  
-> 适用范围：项目中的 `src/`、`include/`、`QT/`、`config/` 及测试代码。
+> 适用范围：项目中的 `include/`、`src/`、`QT/`、`config/`、`test/`、`examples/` 及 `CMakeLists.txt`。
 
 ## 项目设计目标
 
@@ -64,8 +64,10 @@ VIO/
 | `src/CameraModels/` | 相机模型实现 | 不承担图像读取或系统调度 |
 | `QT/` | Qt 窗口、控件、显示适配 | 不在界面类中实现 SLAM/VIO 核心算法 |
 | `config/` | 相机、IMU、特征提取等参数 | 参数应有明确单位和含义 |
+| `Thirdparty/` | 随仓库维护的第三方依赖 | 与项目自有源码和构建产物分离 |
 | `test/` | 单元测试、模块测试 | 测试代码不混入核心实现 |
 | `examples/` | 独立示例程序 | 不复制核心算法实现 |
+| `build/`、`bin/`、`lib/` | 编译与链接输出产物 | 统一不提交到 Git |
 
 如果项目当前尚未创建某个目录，不需要为了符合目录树而提前创建空目录。只有出现对应功能时再增加。
 
@@ -95,19 +97,21 @@ IMUPreintegration.cc
 
 ### 目录名
 
-模块目录使用大驼峰命名：
+新增模块目录统一使用大驼峰命名：
 
 ```text
 CameraModels/
 ```
 
-不要为同一模块同时创建含义重复的目录，例如 `Camera/`、`CameraModel/`、`CameraModels/` 并存。
+既有目录 `QT/` 为历史约定名称，保持原状以免破坏现有构建脚本；不要为同一模块同时创建含义重复的目录，例如 `Camera/`、`CameraModel/`、`CameraModels/` 并存。
 
 ## 命名规范
 
+本项目整体命名风格统一参考 ORB-SLAM3，并对局部不统一处（如函数大小写、头文件保护宏、枚举作用域）做明确收口。
+
 ### 类名与结构体名
 
-项目默认不使用自定义 namespace，确实有必要时才使用。使用大驼峰命名（PascalCase），名称应表达对象的职责。
+项目不使用自定义 namespace（如 `namespace VIO`）；仅在确实出现外部符号冲突等明确必要性时，经规范变更后才可引入。类名与结构体名使用大驼峰命名（PascalCase），名称应表达对象的职责。
 
 ```cpp
 class System;
@@ -122,13 +126,13 @@ class Pinhole;
 
 ### 函数名
 
-使用大驼峰命名，与项目整体风格保持一致。函数名应体现动作或结果。
+全项目统一使用大驼峰命名（ORB-SLAM3 原版在 `CameraModels` 等处存在少量小驼峰混用，本项目统一收口为大驼峰）。函数名应体现动作或结果。
 
 ```cpp
 bool Initialize();
 void Track();
 bool IsInFrustum(const MapPoint& mapPoint);
-Eigen::Vector2d Project(const Eigen::Vector3d& point);
+Eigen::Vector2d Project(const Eigen::Vector3d& point) const;
 ```
 
 避免使用含义不清晰的名称：
@@ -139,56 +143,80 @@ void Process2();
 bool Check();
 ```
 
-### 变量名
+### 局部变量与函数参数
 
-普通局部变量和函数参数采用小驼峰命名：
+普通局部变量和函数参数统一采用小驼峰命名：
 
 ```cpp
-double timestamp;
-Eigen::Vector3d position;
+double timestamp = 0.0;
+Eigen::Vector3d position = Eigen::Vector3d::Zero();
 cv::Mat image;
-int featureCount;
+int featureCount = 0;
 ```
 
-成员变量应统一采用项目既定风格。若沿用 ORB-SLAM 风格，可使用 `m` 前缀：
+**数学符号例外**：遵循 SLAM 惯例，旋转矩阵、变换矩阵与三维点允许以大写字母开头（如 `Rwb`、`Twb`、`Tbc`、`Tcw`、`Pw`、`Pc`），平移向量和四元数保持小写开头（如 `twb`、`qwb`）。
+
+### 成员变量
+
+成员变量统一采用 **ORB-SLAM3 风格：`m` + 类型前缀 + 大驼峰**，不得在同一个类中混用其他命名规则：
+
+| 前缀 | 含义 | 示例 |
+| :--- | :--- | :--- |
+| `m` | 通用对象、图像、时间戳、矩阵/位姿、互斥锁等 | `mTimestamp`、`mImage`、`mTcw` |
+| `mn` | 整型计数、索引或 ID | `mnFeatures`、`mnId` |
+| `mb` | 布尔状态 | `mbInitialized`、`mbHasImu` |
+| `mf` | `float` 标量 | `mfScaleFactor` |
+| `mp` | 裸指针或智能指针 | `mpCamera` |
+| `mv` | `std::vector` 容器 | `mvKeys` |
+| `ml` | `std::list` 容器 | `mlRelativeFramePoses` |
+| `mm` | `std::map` / `std::unordered_map` 容器 | `mmObservations` |
+| `ms` | `std::string` 或 `std::set` | `msVocabularyPath` |
 
 ```cpp
 class Frame {
 private:
-    double mTimestamp;
+    double mTimestamp = 0.0;
     cv::Mat mImage;
-    int mnFeatures;
+    int mnFeatures = 0;
+    bool mbInitialized = false;
+    GeometricCamera* mpCamera = nullptr;
 };
 ```
 
-一旦项目确定成员变量风格，新增代码必须保持一致，不得在同一个类中混用多套规则。
-
 ### 常量与枚举
 
-编译期常量优先使用 `constexpr`：
+编译期常量优先使用 `constexpr`，命名采用 `k` + 大驼峰（避免使用无作用域宏定义数值常量）：
 
 ```cpp
 constexpr int kDefaultFeatureCount = 1000;
 constexpr double kMaxReprojectionError = 5.0;
 ```
 
-枚举使用 `enum class`，避免枚举值污染外部命名空间：
+枚举使用 `enum class` 避免枚举值污染全局命名空间，枚举值统一使用大驼峰，与类名及 YAML 配置值保持一致：
 
 ```cpp
 enum class CameraType {
-    PINHOLE,
-    KANNALA_BRANDT8
+    Pinhole,
+    KannalaBrandt8
 };
 ```
 
 ### 布尔变量
 
-布尔变量使用 `is`、`has`、`use`、`enable` 等前缀：
+- **局部变量与函数参数**：使用 `is`、`has`、`use`、`enable` 等前缀（小驼峰）：
 
 ```cpp
-bool isInitialized;
-bool hasImu;
-bool useStereo;
+bool isInitialized = false;
+bool hasImu = false;
+bool useStereo = false;
+```
+
+- **成员变量**：统一使用 `mb` 前缀 + 语义词（大驼峰）：
+
+```cpp
+bool mbInitialized = false;
+bool mbHasImu = false;
+bool mbUseStereo = false;
 ```
 
 避免使用 `flag1`、`state2` 等无法表达语义的名称。
@@ -197,7 +225,7 @@ bool useStereo;
 
 ### 头文件
 
-头文件应包含类声明、必要的数据类型和简洁的内联函数。尽可能使用前置声明，减少头文件之间的依赖。
+头文件应包含类声明、必要的数据类型和简洁的内联函数。头文件保护宏统一使用 `VIO_<FILENAME>_H` 格式，尽可能使用前置声明以减少头文件依赖。
 
 ```cpp
 #ifndef VIO_FRAME_H
@@ -206,43 +234,48 @@ bool useStereo;
 #include <Eigen/Core>
 #include <opencv2/core.hpp>
 
-namespace VIO {
-
 class GeometricCamera;
 
 class Frame {
 public:
+    /**
+     * @brief 构造默认空帧，成员变量保持安全初始状态。
+     */
     Frame();
+
+    /**
+     * @brief 销毁帧对象（不释放非本类持有的相机模型指针）。
+     */
     ~Frame() = default;
 
+    /**
+     * @brief 判断当前帧是否包含有效图像数据。
+     * @return 图像非空时返回 true，否则返回 false。
+     */
     bool IsValid() const;
 
 private:
     double mTimestamp = 0.0;
     cv::Mat mImage;
+    int mnFeatures = 0;
+    GeometricCamera* mpCamera = nullptr;
 };
-
-}  // namespace VIO
 
 #endif  // VIO_FRAME_H
 ```
 
 ### 源文件
 
-源文件负责函数实现，并显式包含所需头文件：
+源文件负责函数实现，并显式包含所需头文件（成员函数说明统一写在对应 `.h` 声明处；仅在 `.cc` 内定义的文件局部辅助函数须在定义处补齐 Doxygen 注释）：
 
 ```cpp
 #include "Frame.h"
-
-namespace VIO {
 
 Frame::Frame() = default;
 
 bool Frame::IsValid() const {
     return !mImage.empty();
 }
-
-}  // namespace VIO
 ```
 
 ### Include 顺序
@@ -288,6 +321,10 @@ bool Frame::IsValid() const {
 ```cpp
 class Frame {
 public:
+    /**
+     * @brief 获取当前帧的时间戳。
+     * @return 时间戳数值，单位为秒（s）。
+     */
     double GetTimestamp() const;
 
 private:
@@ -309,11 +346,26 @@ private:
 ```cpp
 class GeometricCamera {
 public:
+    /**
+     * @brief 虚析构函数，确保经由基类指针正确释放派生相机模型。
+     */
     virtual ~GeometricCamera() = default;
 
+    /**
+     * @brief 将相机坐标系下的三维点投影到图像平面（纯数学计算，贴近 ORB-SLAM3 风格）。
+     * @param point 相机坐标系下的三维点，单位为米（m）。
+     * @pre point.z() > 0 且入射角位于当前相机模型的有效视场内，由调用方负责前置检查。
+     * @return 投影后的像素坐标（pixel）。
+     */
     virtual Eigen::Vector2d Project(
         const Eigen::Vector3d& point) const = 0;
 
+    /**
+     * @brief 将二维像素坐标反投影为相机坐标系下的射线方向向量（纯数学计算）。
+     * @param pixel 图像像素坐标，单位为像素（pixel）。
+     * @pre pixel 位于相机模型的有效成像区域内，由调用方负责前置检查。
+     * @return 相机坐标系下的三维方向向量（具体归一化约定由派生类注释说明）。
+     */
     virtual Eigen::Vector3d Unproject(
         const Eigen::Vector2d& pixel) const = 0;
 };
@@ -366,14 +418,14 @@ Eigen::Vector3d GetPosition() const;
 
 ### 错误处理
 
-- 函数应明确表达失败方式：返回 `bool`、状态枚举、可选值或异常。
+- 常规业务接口（文件读取、配置解析、相机初始化、跟踪流程、优化求解等）应明确表达失败方式：返回 `bool`、状态枚举、`std::optional` 或异常。
+- **底层纯数学接口例外**：与 ORB-SLAM3 保持一致、高频调用的纯数学函数（如 `GeometricCamera::Project()` / `Unproject()`）可直接返回计算结果而不附加状态返回值，但必须在函数注释中通过 `@pre` 明确写出前置条件，**由调用方在调用前完成有效性检查**。
 - 不允许静默忽略关键错误。
-- 对文件读取、配置解析、相机初始化、优化求解等关键步骤进行检查。
-- 错误信息应包含模块、操作和必要上下文。
+- 错误信息应包含日志级别、模块标识、操作和必要上下文。
 
 ```cpp
 if (image.empty()) {
-    std::cerr << "[Tracking] Input image is empty." << std::endl;
+    std::cerr << "[ERROR][Tracking] Input image is empty." << std::endl;
     return false;
 }
 ```
@@ -398,17 +450,21 @@ if (image.empty()) {
 - `Tbc`：将 C 系坐标变换到 B 系；
 - `Tcw`：将 W 系坐标变换到 C 系。
 
-必须在项目中统一采用一种变换记法，并在接口文档中明确矩阵左右乘约定。
+本项目统一采用**列向量右乘**约定（下标相消规则）：
+
+$$\mathbf{p}_w = \mathbf{T}_{wb}\mathbf{p}_b, \quad \mathbf{T}_{wc} = \mathbf{T}_{wb}\mathbf{T}_{bc}, \quad \mathbf{T}_{cw} = \mathbf{T}_{wc}^{-1}$$
+
+若优化模块涉及李群李代数增量更新，必须在对应残差与流形参数化注释中显式写明采用左扰动还是右扰动，严禁混用。
 
 ### 变换表达
 
 建议使用 Eigen 的明确类型：
 
 ```cpp
-Eigen::Matrix3d Rwb;
-Eigen::Vector3d twb;
-Eigen::Isometry3d Twb;
-Eigen::Quaterniond qwb;
+Eigen::Matrix3d Rwb = Eigen::Matrix3d::Identity();
+Eigen::Vector3d twb = Eigen::Vector3d::Zero();
+Eigen::Isometry3d Twb = Eigen::Isometry3d::Identity();
+Eigen::Quaterniond qwb = Eigen::Quaterniond::Identity();
 ```
 
 不要使用没有坐标系含义的名称，例如 `R1`、`T2`、`pose3`。
@@ -440,14 +496,22 @@ Eigen::Quaterniond qwb;
 
 - 三维点到二维像素的投影；
 - 二维像素到相机射线的反投影；
-- 内参参数的读取和存储；
+- 内参参数的访问和存储；
 - 畸变参数的定义及顺序；
-- 有效视场或有效投影范围；
-- 参数合法性检查。
+- 有效视场或有效成像范围；
+- 初始化阶段的参数合法性检查。
 
 具体模型（例如 `Pinhole`、`KannalaBrandt8`）只负责模型本身的数学计算。配置文件解析由配置模块负责，图像去畸变和特征提取由相应模块负责。
 
-所有投影和反投影函数应在文档中写明输入输出坐标系、单位和失败条件。
+`Project()` 与 `Unproject()` 采用纯数学接口风格（直接返回向量，与 ORB-SLAM3 一致），必须在注释中写明输入输出坐标系、单位和前置条件；调用方在投影或反投影前必须先完成合法性检查（例如深度与视场判断）：
+
+```cpp
+// 调用纯数学投影前，由调用方先检查深度等前置条件
+if (pointCam.z() <= 0.0) {
+    return false;
+}
+Eigen::Vector2d pixel = mpCamera->Project(pointCam);
+```
 
 ## 优化与残差设计规范
 
@@ -498,27 +562,27 @@ $$\mathbf{r} = \mathbf{z} - \pi(\mathbf{T}_{cw}\mathbf{P}_w)$$
 
 ```yaml
 Camera:
-  Model: "KannalaBrandt8"
-  Width: 512
-  Height: 512
-  FPS: 20.0
+  Model: "KannalaBrandt8"  # 可选值: "Pinhole", "KannalaBrandt8"
+  Width: 512               # 图像宽度，单位: pixel，范围: > 0
+  Height: 512              # 图像高度，单位: pixel，范围: > 0
+  FPS: 20.0                # 相机帧率，单位: Hz，范围: > 0
 
 ORB:
-  Features: 1000
-  ScaleFactor: 1.2
-  Levels: 8
+  Features: 1000           # 每帧提取特征点上限，单位: 个，范围: > 0
+  ScaleFactor: 1.2         # 图像金字塔缩放因子，无量纲，范围: > 1.0
+  Levels: 8                # 图像金字塔层数，单位: 层，范围: >= 1
 
 IMU:
-  Frequency: 200.0
-  GyroNoise: 0.001
-  AccNoise: 0.01
+  Frequency: 200.0         # IMU 采样频率，单位: Hz，范围: > 0
+  GyroNoise: 0.001         # 陀螺仪白噪声密度，单位: rad/s/sqrt(Hz)，范围: > 0
+  AccNoise: 0.01           # 加速度计白噪声密度，单位: m/s^2/sqrt(Hz)，范围: > 0
 ```
 
 配置加载应集中在配置模块（例如 `Settings`）中。加载后应进行完整性和合法性检查，并向其他模块提供类型明确的参数接口。
 
 ## 日志与调试规范
 
-日志应包含模块标识，重要状态变化应有记录。
+日志统一采用 `[LEVEL][Module] message` 格式，重要状态变化应有记录。
 
 建议区分：
 
@@ -559,9 +623,9 @@ System / Tracking
 
 ## 注释与文档规范
 
-注释应解释“为什么这样做”和“数学含义”，而不是重复代码本身。
+行内注释应解释“为什么这样做”和“数学含义”，而不是重复代码本身。
 
-适合写注释的内容：
+适合写行内注释的内容：
 
 - 坐标系定义和变换方向；
 - 公式、残差和雅可比的数学含义；
@@ -570,35 +634,26 @@ System / Tracking
 - 线程安全要求；
 - 不明显的边界条件。
 
-复杂函数可使用简短说明：
-
-```cpp
-/**
- * @brief 将相机坐标系下的三维点投影到图像平面。
- * @param point 相机坐标系下的三维点，单位为米。
- * @return 像素坐标；若投影无效，应按接口约定返回失败状态。
- */
-```
-
-不要添加与实现不一致的注释。修改代码时应同步更新相关注释和文档。
-
 ### 函数注释要求
 
 - **每个函数都必须添加注释，明确说明该函数的作用。**
+- 成员函数的 Doxygen 注释统一写在头文件（`.h`）声明处；仅在源文件（`.cc`）中定义的文件局部辅助函数，写在函数定义处，避免双份注释失步。
 - 函数注释应说明函数的主要职责，而不是简单重复函数名称。
 - 对于有参数的函数，应说明参数的含义、单位及必要的约束。
 - 对于有返回值的函数，应说明返回值的含义。
+- 对于纯数学接口（如 `Project()` / `Unproject()`），必须使用 `@pre` 写明前置条件，明确由调用方负责输入合法性检查。
 - 对于涉及坐标变换、数学计算、优化残差的函数，应说明相关数学意义、坐标系及计算约定。
 - 对于构造函数、析构函数、简单 Getter/Setter，也应有简洁的功能说明。
-- 修改函数实现时，如果函数功能发生变化，必须同步更新注释。
+- 修改函数实现时，如果函数功能、参数或前置条件发生变化，必须同步更新注释。
 
 推荐使用 Doxygen 风格：
 
 ```cpp
 /**
- * @brief 将相机坐标系下的三维点投影到图像平面。
- * @param point 相机坐标系下的三维点，单位为米。
- * @return 投影后的像素坐标。
+ * @brief 将相机坐标系下的三维点投影到图像平面（纯数学计算）。
+ * @param point 相机坐标系下的三维点，单位为米（m）。
+ * @pre point.z() > 0 且入射角位于当前相机模型的有效视场内，由调用方负责检查。
+ * @return 投影后的像素坐标（pixel）。
  */
 Eigen::Vector2d Project(const Eigen::Vector3d& point) const;
 ```
@@ -682,7 +737,7 @@ build: update CMake dependencies
 
 ### 不应提交的文件
 
-通常不提交：
+`lib/` 统一只存放项目编译生成的库文件且不提交；需要随仓库维护的第三方库应统一放入 `Thirdparty/`。通常不提交：
 
 ```gitignore
 build/
@@ -698,8 +753,6 @@ lib/
 .DS_Store
 ```
 
-注意：如果 `lib/` 中包含项目必须使用且由项目维护的第三方库，应根据实际情况调整忽略规则，不要机械地忽略所有库文件。
-
 提交前至少执行：
 
 ```bash
@@ -714,7 +767,7 @@ cmake --build build -j$(nproc)
 
 1. 明确模块职责，以及它不负责的内容。
 2. 确定输入、输出、坐标系、单位和数据所有权。
-3. 设计头文件接口，再编写源文件实现。
+3. 设计头文件接口与 Doxygen 注释，再编写源文件实现。
 4. 检查是否能复用已有类，避免重复实现。
 5. 增加参数合法性检查和必要日志。
 6. 编写单元测试或最小可运行示例。
@@ -728,17 +781,19 @@ cmake --build build -j$(nproc)
 每次提交或合并代码前，检查以下事项：
 
 - [ ] 类和函数职责是否清晰？
-- [ ] 命名是否符合项目规范？
+- [ ] 是否未擅自引入 `namespace VIO`？
+- [ ] 命名是否符合统一的 ORB-SLAM3 风格（`m`/`mn`/`mb`/`mf`/`mp`/`mv` 等成员变量前缀与大驼峰函数名）？
+- [ ] 每个函数是否都已编写 Doxygen 注释（含纯数学接口的 `@pre` 前置条件）？
 - [ ] 头文件是否存在不必要的依赖？
 - [ ] 是否存在重复代码或过度复杂的抽象？
 - [ ] 是否明确对象所有权和生命周期？
-- [ ] 是否正确处理空数据、无效输入和边界条件？
-- [ ] 坐标系、变换方向和单位是否明确？
+- [ ] 常规接口是否明确返回错误状态；调用纯数学接口前是否已完成前置检查？
+- [ ] 坐标系、变换方向（右乘约定）和单位是否明确？
 - [ ] 是否存在未初始化变量或潜在越界？
 - [ ] 是否存在数据竞争、死锁或线程退出问题？
 - [ ] 是否添加或更新了测试？
 - [ ] CMake 是否包含新增源文件和依赖？
-- [ ] 是否产生了不应提交的构建产物？
+- [ ] 是否产生了不应提交的构建产物（包括 `build/`、`bin/`、`lib/`）？
 - [ ] 文档和注释是否与实际代码一致？
 
 ## 规范变更原则
