@@ -1,24 +1,38 @@
 #include "Viewer.h"
 
-#include <cmath>
+#include "ImageViewer.h"
+#include "MapDrawer.h"
 
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QLabel>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QSizePolicy>
 #include <QSlider>
 #include <QSplitter>
 #include <QStatusBar>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
-#include <QDebug>
+
+#include <cmath>
+#include <iostream>
+#include <utility>
 
 static constexpr float kRadToDeg = 57.29577951308232f;
+static constexpr int kUiRefreshIntervalMs = 33;
 
-static QString badgeStyleForState(TrackingState state)
+/**
+ * @brief 根据跟踪状态枚举生成状态徽章的 Qt 样式表字符串。
+ * @param state 当前跟踪状态枚举。
+ * @return 包含背景色与字号的 QStyleSheet 字符串。
+ */
+static QString BadgeStyleForState(TrackingState state)
 {
     QString bg = "#64748b";
     if (state == TrackingState::OK || state == TrackingState::OKKlt)
@@ -39,25 +53,31 @@ static QString badgeStyleForState(TrackingState state)
         .arg(bg);
 }
 
-MainWindow::MainWindow(std::shared_ptr<VisualDataBridge> bridge,
-                       const CameraFrustumConfig &frustumConfig,
-                       QWidget *parent)
+Viewer::Viewer(std::shared_ptr<VisualDataBridge> bridge,
+               const CameraFrustumConfig& frustumConfig,
+               QWidget* parent)
     : QMainWindow(parent),
-      m_bridge(std::move(bridge)),
-      m_frustumConfig(frustumConfig)
+      mpBridge(std::move(bridge)),
+      mFrustumConfig(frustumConfig)
 {
+    if (!mpBridge)
+    {
+        std::cerr << "[ERROR][Viewer] VisualDataBridge pointer is null."
+                  << std::endl;
+    }
+
     setWindowTitle(QStringLiteral("VIO Visualizer - Mono-IMU"));
     resize(2034, 1181);
 
-    applyLightTheme();
-    setupUi();
+    ApplyLightTheme();
+    SetupUi();
 
-    m_timer = new QTimer(this);
-    connect(m_timer, &QTimer::timeout, this, &MainWindow::onTick);
-    m_timer->start(33); // ~30 Hz UI refresh
+    mpTimer = new QTimer(this);
+    connect(mpTimer, &QTimer::timeout, this, &Viewer::OnTick);
+    mpTimer->start(kUiRefreshIntervalMs); // ~30 Hz UI refresh
 }
 
-void MainWindow::applyLightTheme()
+void Viewer::ApplyLightTheme()
 {
     setStyleSheet(R"(
         QMainWindow, QWidget {
@@ -142,53 +162,53 @@ void MainWindow::applyLightTheme()
     )");
 }
 
-void MainWindow::setupUi()
+void Viewer::SetupUi()
 {
-    auto *splitter = new QSplitter(Qt::Horizontal, this);
+    auto* splitter = new QSplitter(Qt::Horizontal, this);
 
     // 左侧容器：左上角图像 -> 图像下方工具栏 -> 可滚动状态与显示选项
-    auto *leftPanel = new QWidget(splitter);
+    auto* leftPanel = new QWidget(splitter);
     leftPanel->setMinimumWidth(370);
     leftPanel->setMaximumWidth(560);
-    auto *leftLayout = new QVBoxLayout(leftPanel);
+    auto* leftLayout = new QVBoxLayout(leftPanel);
     leftLayout->setContentsMargins(8, 8, 8, 8);
     leftLayout->setSpacing(8);
 
     // 右侧轨迹与地图窗口（需先创建，供左侧显示选项绑定信号）
-    m_mapWidget = new MapGLWidget(m_frustumConfig, splitter);
+    mpMapWidget = new MapDrawer(mFrustumConfig, splitter);
 
     // 1. 左上角：相机图像
-    auto *imgGroup = new QGroupBox(QStringLiteral("Tracking Frame"), leftPanel);
-    auto *imgLayout = new QVBoxLayout(imgGroup);
+    auto* imgGroup = new QGroupBox(QStringLiteral("Tracking Frame"), leftPanel);
+    auto* imgLayout = new QVBoxLayout(imgGroup);
     imgLayout->setContentsMargins(4, 4, 4, 4);
-    m_imageWidget = new ImageViewWidget(imgGroup);
-    m_imageWidget->setMinimumHeight(512);
-    imgLayout->addWidget(m_imageWidget);
+    mpImageWidget = new ImageViewer(imgGroup);
+    mpImageWidget->setMinimumHeight(512);
+    imgLayout->addWidget(mpImageWidget);
     leftLayout->addWidget(imgGroup, 0);
 
     // 2. 图像下方：工具栏
-    leftLayout->addWidget(createToolbarPanel(leftPanel), 0);
+    leftLayout->addWidget(CreateToolbarPanel(leftPanel), 0);
 
     // 3. 工具栏下方可滚动区域：状态信息 + 显示选项
-    auto *infoContainer = new QWidget();
-    auto *infoLayout = new QVBoxLayout(infoContainer);
+    auto* infoContainer = new QWidget();
+    auto* infoLayout = new QVBoxLayout(infoContainer);
     infoLayout->setContentsMargins(0, 0, 2, 0);
     infoLayout->setSpacing(10);
 
     // 3.1 System Status
-    auto *statusGroup = new QGroupBox(QStringLiteral("System Status"), infoContainer);
-    auto *statusLayout = new QVBoxLayout(statusGroup);
-    m_stateBadge = new QLabel(QStringLiteral("NOT INITIALIZED"), statusGroup);
-    m_stateBadge->setAlignment(Qt::AlignCenter);
-    m_stateBadge->setStyleSheet(badgeStyleForState(TrackingState::NotInitialized));
-    statusLayout->addWidget(m_stateBadge);
+    auto* statusGroup = new QGroupBox(QStringLiteral("System Status"), infoContainer);
+    auto* statusLayout = new QVBoxLayout(statusGroup);
+    mpStateBadge = new QLabel(QStringLiteral("NOT INITIALIZED"), statusGroup);
+    mpStateBadge->setAlignment(Qt::AlignCenter);
+    mpStateBadge->setStyleSheet(BadgeStyleForState(TrackingState::NotInitialized));
+    statusLayout->addWidget(mpStateBadge);
 
-    auto *grid = new QGridLayout();
+    auto* grid = new QGridLayout();
     grid->setHorizontalSpacing(10);
     grid->setVerticalSpacing(5);
-    auto addRow = [&](int row, const QString &title, QLabel *&valLabel)
+    auto addRow = [&](int row, const QString& title, QLabel*& valLabel)
     {
-        auto *k = new QLabel(title, statusGroup);
+        auto* k = new QLabel(title, statusGroup);
         k->setStyleSheet("color: #64748b;");
         valLabel = new QLabel(QStringLiteral("-"), statusGroup);
         valLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -197,66 +217,72 @@ void MainWindow::setupUi()
         grid->addWidget(valLabel, row, 1);
     };
 
-    addRow(0, QStringLiteral("FPS"), m_fpsLabel);
-    addRow(1, QStringLiteral("Track Time"), m_trackTimeLabel);
-    addRow(2, QStringLiteral("KeyFrames"), m_kfCountLabel);
-    addRow(3, QStringLiteral("MapPoints"), m_mpCountLabel);
-    addRow(4, QStringLiteral("Matched / ORB"), m_featLabel);
-    addRow(5, QStringLiteral("Position (m)"), m_posLabel);
-    addRow(6, QStringLiteral("Speed (m/s)"), m_speedLabel);
-    addRow(7, QStringLiteral("RPY (deg)"), m_rpyLabel);
+    addRow(0, QStringLiteral("FPS"), mpFpsLabel);
+    addRow(1, QStringLiteral("Track Time"), mpTrackTimeLabel);
+    addRow(2, QStringLiteral("KeyFrames"), mpKfCountLabel);
+    addRow(3, QStringLiteral("MapPoints"), mpMpCountLabel);
+    addRow(4, QStringLiteral("Matched / ORB"), mpFeatLabel);
+    addRow(5, QStringLiteral("Position (m)"), mpPosLabel);
+    addRow(6, QStringLiteral("Speed (m/s)"), mpSpeedLabel);
+    addRow(7, QStringLiteral("RPY (deg)"), mpRpyLabel);
     statusLayout->addLayout(grid);
     infoLayout->addWidget(statusGroup);
 
     // 3.2 Display Options
-    auto *dispGroup = new QGroupBox(QStringLiteral("Display Options"), infoContainer);
-    auto *dispLayout = new QVBoxLayout(dispGroup);
+    auto* dispGroup = new QGroupBox(QStringLiteral("Display Options"), infoContainer);
+    auto* dispLayout = new QVBoxLayout(dispGroup);
 
-    auto *chkGrid = new QCheckBox(QStringLiteral("Show Ground Grid"), dispGroup);
+    auto* chkGrid = new QCheckBox(QStringLiteral("Show Ground Grid"), dispGroup);
     chkGrid->setChecked(true);
-    connect(chkGrid, &QCheckBox::toggled, m_mapWidget, &MapGLWidget::SetShowGrid);
+    connect(chkGrid, &QCheckBox::toggled, mpMapWidget, &MapDrawer::SetShowGrid);
 
-    auto *chkAxes = new QCheckBox(QStringLiteral("Show World Axes"), dispGroup);
+    auto* chkAxes = new QCheckBox(QStringLiteral("Show World Axes"), dispGroup);
     chkAxes->setChecked(false);
-    connect(chkAxes, &QCheckBox::toggled, m_mapWidget, &MapGLWidget::SetShowAxes);
+    connect(chkAxes, &QCheckBox::toggled, mpMapWidget, &MapDrawer::SetShowAxes);
 
-    auto *chkTraj = new QCheckBox(QStringLiteral("Show Trajectory"), dispGroup);
+    auto* chkTraj = new QCheckBox(QStringLiteral("Show Trajectory"), dispGroup);
     chkTraj->setChecked(true);
-    connect(chkTraj, &QCheckBox::toggled, m_mapWidget, &MapGLWidget::SetShowTrajectory);
+    connect(chkTraj, &QCheckBox::toggled, mpMapWidget, &MapDrawer::SetShowTrajectory);
 
-    auto *chkKf = new QCheckBox(QStringLiteral("Show KeyFrames"), dispGroup);
+    auto* chkKf = new QCheckBox(QStringLiteral("Show KeyFrames"), dispGroup);
     chkKf->setChecked(true);
-    connect(chkKf, &QCheckBox::toggled, m_mapWidget, &MapGLWidget::SetShowKeyFrames);
+    connect(chkKf, &QCheckBox::toggled, mpMapWidget, &MapDrawer::SetShowKeyFrames);
 
-    auto *chkMp = new QCheckBox(QStringLiteral("Show MapPoints"), dispGroup);
+    auto* chkMp = new QCheckBox(QStringLiteral("Show MapPoints"), dispGroup);
     chkMp->setChecked(true);
-    connect(chkMp, &QCheckBox::toggled, m_mapWidget, &MapGLWidget::SetShowMapPoints);
+    connect(chkMp, &QCheckBox::toggled, mpMapWidget, &MapDrawer::SetShowMapPoints);
 
-    m_chkFollow = new QCheckBox(QStringLiteral("Follow Camera"), dispGroup);
-    m_chkFollow->setChecked(false);
-    connect(m_chkFollow, &QCheckBox::toggled, m_mapWidget, &MapGLWidget::SetFollowCamera);
+    mpChkFollow = new QCheckBox(QStringLiteral("Follow Camera"), dispGroup);
+    mpChkFollow->setChecked(false);
+    connect(mpChkFollow, &QCheckBox::toggled, mpMapWidget, &MapDrawer::SetFollowCamera);
+    connect(mpMapWidget, &MapDrawer::FollowCameraChanged, this, [this](bool isEnabled)
+    {
+        const QSignalBlocker blocker(mpChkFollow);
+        mpChkFollow->setChecked(isEnabled);
+    });
 
-    auto *chkZUp = new QCheckBox(QStringLiteral("Z-Up World (Uncheck: Y-Down)"), dispGroup);
+    auto* chkZUp = new QCheckBox(QStringLiteral("Z-Up World (Uncheck: Y-Down)"), dispGroup);
     chkZUp->setChecked(false);
-    connect(chkZUp, &QCheckBox::toggled, m_mapWidget, &MapGLWidget::SetZUpWorld);
+    connect(chkZUp, &QCheckBox::toggled, mpMapWidget, &MapDrawer::SetZUpWorld);
 
     dispLayout->addWidget(chkGrid);
     dispLayout->addWidget(chkAxes);
     dispLayout->addWidget(chkTraj);
     dispLayout->addWidget(chkKf);
     dispLayout->addWidget(chkMp);
-    dispLayout->addWidget(m_chkFollow);
+    dispLayout->addWidget(mpChkFollow);
     dispLayout->addWidget(chkZUp);
 
-    auto *sliderGrid = new QGridLayout();
-    auto *ptSlider = new QSlider(Qt::Horizontal, dispGroup);
+    auto* sliderGrid = new QGridLayout();
+    auto* ptSlider = new QSlider(Qt::Horizontal, dispGroup);
     ptSlider->setRange(1, 10);
     ptSlider->setValue(3);
-    auto *ptVal = new QLabel(QStringLiteral("3 px"), dispGroup);
+    auto* ptVal = new QLabel(QStringLiteral("3 px"), dispGroup);
     connect(ptSlider, &QSlider::valueChanged, this, [this, ptVal](int v)
-            {
-        m_mapWidget->SetPointSize(static_cast<float>(v));
-        ptVal->setText(QString("%1 px").arg(v)); });
+    {
+        mpMapWidget->SetPointSize(static_cast<float>(v));
+        ptVal->setText(QString("%1 px").arg(v));
+    });
     sliderGrid->addWidget(new QLabel(QStringLiteral("Point Size"), dispGroup), 0, 0);
     sliderGrid->addWidget(ptSlider, 0, 1);
     sliderGrid->addWidget(ptVal, 0, 2);
@@ -265,7 +291,7 @@ void MainWindow::setupUi()
     infoLayout->addWidget(dispGroup);
     infoLayout->addStretch(1);
 
-    auto *scrollArea = new QScrollArea(leftPanel);
+    auto* scrollArea = new QScrollArea(leftPanel);
     scrollArea->setWidgetResizable(true);
     scrollArea->setWidget(infoContainer);
     scrollArea->setFrameShape(QFrame::NoFrame);
@@ -273,31 +299,31 @@ void MainWindow::setupUi()
 
     // 装配主分栏：左面板，右轨迹地图
     splitter->addWidget(leftPanel);
-    splitter->addWidget(m_mapWidget);
+    splitter->addWidget(mpMapWidget);
     splitter->setStretchFactor(0, 1);
     splitter->setStretchFactor(1, 3);
     splitter->setSizes({560, 1474});
     setCentralWidget(splitter);
 
-    m_modeLabel = new QLabel(QStringLiteral("MODE: MONO-IMU"), this);
-    m_modeLabel->setStyleSheet("color: #334155; font-weight: bold; padding-right: 6px;");
-    statusBar()->addPermanentWidget(m_modeLabel);
+    mpModeLabel = new QLabel(QStringLiteral("MODE: MONO-IMU"), this);
+    mpModeLabel->setStyleSheet("color: #334155; font-weight: bold; padding-right: 6px;");
+    statusBar()->addPermanentWidget(mpModeLabel);
     statusBar()->showMessage(
         QStringLiteral("Left drag: orbit | Right/Middle drag: pan | Wheel: zoom | Double-click: reset view"));
 }
 
-QWidget *MainWindow::createToolbarPanel(QWidget *parent)
+QWidget* Viewer::CreateToolbarPanel(QWidget* parent)
 {
-    auto *panel = new QFrame(parent);
+    auto* panel = new QFrame(parent);
     panel->setObjectName(QStringLiteral("panelToolbar"));
 
-    auto *outer = new QHBoxLayout(panel);
+    auto* outer = new QHBoxLayout(panel);
     outer->setContentsMargins(6, 6, 6, 6);
     outer->setSpacing(6);
 
-    auto makeBtn = [panel](const QString &text)
+    auto makeBtn = [panel](const QString& text)
     {
-        auto *btn = new QToolButton(panel);
+        auto* btn = new QToolButton(panel);
         btn->setText(text);
         btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         btn->setMinimumHeight(28);
@@ -306,24 +332,24 @@ QWidget *MainWindow::createToolbarPanel(QWidget *parent)
     };
 
     // 左列：控制按钮
-    auto *ctrlCol = new QVBoxLayout();
+    auto* ctrlCol = new QVBoxLayout();
     ctrlCol->setSpacing(4);
-    auto *btnStart = makeBtn(QStringLiteral("Start"));
-    auto *btnPause = makeBtn(QStringLiteral("Pause"));
-    auto *btnReset = makeBtn(QStringLiteral("Reset"));
-    auto *btnStep = makeBtn(QStringLiteral("Step"));
+    auto* btnStart = makeBtn(QStringLiteral("Start"));
+    auto* btnPause = makeBtn(QStringLiteral("Pause"));
+    auto* btnReset = makeBtn(QStringLiteral("Reset"));
+    auto* btnStep = makeBtn(QStringLiteral("Step"));
     ctrlCol->addWidget(btnStart);
     ctrlCol->addWidget(btnPause);
     ctrlCol->addWidget(btnReset);
     ctrlCol->addWidget(btnStep);
 
     // 右列：视角预设按钮
-    auto *viewCol = new QVBoxLayout();
+    auto* viewCol = new QVBoxLayout();
     viewCol->setSpacing(4);
-    auto *btnTop = makeBtn(QStringLiteral("Top"));
-    auto *btnFront = makeBtn(QStringLiteral("Front"));
-    auto *btnSide = makeBtn(QStringLiteral("Side"));
-    auto *btnPersp = makeBtn(QStringLiteral("Reset View"));
+    auto* btnTop = makeBtn(QStringLiteral("Top"));
+    auto* btnFront = makeBtn(QStringLiteral("Front"));
+    auto* btnSide = makeBtn(QStringLiteral("Side"));
+    auto* btnPersp = makeBtn(QStringLiteral("Reset View"));
     viewCol->addWidget(btnTop);
     viewCol->addWidget(btnFront);
     viewCol->addWidget(btnSide);
@@ -332,98 +358,153 @@ QWidget *MainWindow::createToolbarPanel(QWidget *parent)
     outer->addLayout(ctrlCol, 1);
     outer->addLayout(viewCol, 1);
 
-    connect(btnStart, &QToolButton::clicked, this, &MainWindow::onStartClicked);
-    connect(btnPause, &QToolButton::clicked, this, &MainWindow::onPauseClicked);
-    connect(btnReset, &QToolButton::clicked, this, &MainWindow::onResetClicked);
-    connect(btnStep, &QToolButton::clicked, this, &MainWindow::onStepClicked);
+    connect(btnStart, &QToolButton::clicked, this, &Viewer::OnStartClicked);
+    connect(btnPause, &QToolButton::clicked, this, &Viewer::OnPauseClicked);
+    connect(btnReset, &QToolButton::clicked, this, &Viewer::OnResetClicked);
+    connect(btnStep, &QToolButton::clicked, this, &Viewer::OnStepClicked);
 
     connect(btnTop, &QToolButton::clicked, this, [this]()
-            {
-        m_chkFollow->setChecked(false);
-        m_mapWidget->ApplyViewPreset(MapGLWidget::ViewPreset::Top); });
+    {
+        mpMapWidget->ApplyViewPreset(MapDrawer::ViewPreset::Top);
+    });
     connect(btnFront, &QToolButton::clicked, this, [this]()
-            {
-        m_chkFollow->setChecked(false);
-        m_mapWidget->ApplyViewPreset(MapGLWidget::ViewPreset::Front); });
+    {
+        mpMapWidget->ApplyViewPreset(MapDrawer::ViewPreset::Front);
+    });
     connect(btnSide, &QToolButton::clicked, this, [this]()
-            {
-        m_chkFollow->setChecked(false);
-        m_mapWidget->ApplyViewPreset(MapGLWidget::ViewPreset::Side); });
+    {
+        mpMapWidget->ApplyViewPreset(MapDrawer::ViewPreset::Side);
+    });
     connect(btnPersp, &QToolButton::clicked, this, [this]()
-            {
-        m_chkFollow->setChecked(false);
-        m_mapWidget->ApplyViewPreset(MapGLWidget::ViewPreset::Perspective); });
+    {
+        mpMapWidget->ApplyViewPreset(MapDrawer::ViewPreset::Perspective);
+    });
 
     return panel;
 }
 
-void MainWindow::onTick()
+void Viewer::OnTick()
 {
-    m_bridge->PullSnapshot(m_snapshot);
-    applyTelemetry(m_snapshot.telemetry);
+    if (!mpBridge)
+    {
+        return;
+    }
 
-    if (m_snapshot.frameChanged)
+    if (!mpBridge->PullSnapshot(mSnapshot))
     {
-        m_imageWidget->SetFrame(m_snapshot.frameImage);
+        return;
     }
-    if (m_snapshot.mapChanged)
+
+    if (mSnapshot.mbTelemetryChanged)
     {
-        m_mapWidget->UpdateMapData(m_snapshot.mapPoints,
-                                   m_snapshot.keyFrames,
-                                   m_snapshot.trajectory);
+        ApplyTelemetry(mSnapshot.mTelemetry);
     }
-    m_mapWidget->UpdateCurrentPose(m_snapshot.telemetry.currentTwc);
+
+    if (mSnapshot.mbFrameChanged)
+    {
+        mpImageWidget->SetFrame(
+            mSnapshot.mpFrameImage ? *mSnapshot.mpFrameImage : cv::Mat());
+    }
+
+    if (mSnapshot.mbMapChanged)
+    {
+        mpMapWidget->UpdateMapData(mSnapshot.mpMapPoints, mSnapshot.mpKeyFrames);
+    }
+
+    if (mSnapshot.mbTrajectoryChanged)
+    {
+        mpMapWidget->UpdateTrajectory(mSnapshot.mvTrajectory);
+    }
+
+    if (mSnapshot.mbPoseChanged)
+    {
+        mpMapWidget->UpdateCurrentPose(mSnapshot.mTelemetry.mCurrentTwc);
+    }
 }
 
-void MainWindow::applyTelemetry(const Telemetry &tel)
+void Viewer::ApplyTelemetry(const Telemetry& telemetry)
 {
-    m_stateBadge->setText(QString::fromUtf8(TrackingStateToString(tel.state)));
-    m_stateBadge->setStyleSheet(badgeStyleForState(tel.state));
+    mpStateBadge->setText(QString::fromUtf8(TrackingStateToString(telemetry.mState)));
+    mpStateBadge->setStyleSheet(BadgeStyleForState(telemetry.mState));
 
-    m_fpsLabel->setText(QString::number(tel.fps, 'f', 1));
-    m_trackTimeLabel->setText(QString("%1 ms").arg(tel.trackingTimeMs, 0, 'f', 1));
-    m_kfCountLabel->setText(QString::number(tel.totalKeyFrames));
-    m_mpCountLabel->setText(QString::number(tel.totalMapPoints));
-    m_featLabel->setText(QString("%1 / %2").arg(tel.matchedFeatures).arg(tel.extractedFeatures));
+    mpFpsLabel->setText(std::isfinite(telemetry.mFps)
+                            ? QString::number(telemetry.mFps, 'f', 1)
+                            : QStringLiteral("-"));
+    mpTrackTimeLabel->setText(std::isfinite(telemetry.mTrackingTimeMs)
+                                  ? QString("%1 ms").arg(telemetry.mTrackingTimeMs, 0, 'f', 1)
+                                  : QStringLiteral("-"));
+    mpKfCountLabel->setText(QString::number(telemetry.mnTotalKeyFrames));
+    mpMpCountLabel->setText(QString::number(telemetry.mnTotalMapPoints));
+    mpFeatLabel->setText(QString("%1 / %2")
+                             .arg(telemetry.mnMatchedFeatures)
+                             .arg(telemetry.mnExtractedFeatures));
 
-    const Eigen::Vector3f p = tel.currentTwc.block<3, 1>(0, 3);
-    m_posLabel->setText(QString("%1, %2, %3")
-                            .arg(p.x(), 0, 'f', 2)
-                            .arg(p.y(), 0, 'f', 2)
-                            .arg(p.z(), 0, 'f', 2));
-    m_speedLabel->setText(QString::number(tel.velocity.norm(), 'f', 2));
-
-    const Eigen::Matrix3f R = tel.currentTwc.block<3, 3>(0, 0);
-    const float sy = std::sqrt(R(0, 0) * R(0, 0) + R(1, 0) * R(1, 0));
-    float roll = 0.0f, pitch = 0.0f, yaw = 0.0f;
-    if (sy > 1e-6f)
+    if (telemetry.mVelocity.allFinite())
     {
-        roll = std::atan2(R(2, 1), R(2, 2));
-        pitch = std::atan2(-R(2, 0), sy);
-        yaw = std::atan2(R(1, 0), R(0, 0));
+        mpSpeedLabel->setText(QString::number(telemetry.mVelocity.norm(), 'f', 2));
     }
     else
     {
-        roll = std::atan2(-R(1, 2), R(1, 1));
-        pitch = std::atan2(-R(2, 0), sy);
+        mpSpeedLabel->setText(QStringLiteral("-"));
     }
-    m_rpyLabel->setText(QString("%1, %2, %3")
-                            .arg(roll * kRadToDeg, 0, 'f', 1)
-                            .arg(pitch * kRadToDeg, 0, 'f', 1)
-                            .arg(yaw * kRadToDeg, 0, 'f', 1));
 
-    if (!tel.statusMessage.empty())
+    if (telemetry.mCurrentTwc.allFinite())
     {
-        statusBar()->showMessage(QString::fromStdString(tel.statusMessage));
+        const Eigen::Vector3f p = telemetry.mCurrentTwc.block<3, 1>(0, 3);
+        mpPosLabel->setText(QString("%1, %2, %3")
+                                .arg(p.x(), 0, 'f', 2)
+                                .arg(p.y(), 0, 'f', 2)
+                                .arg(p.z(), 0, 'f', 2));
+
+        const Eigen::Matrix3f R = telemetry.mCurrentTwc.block<3, 3>(0, 0);
+        const float sy = std::sqrt(R(0, 0) * R(0, 0) + R(1, 0) * R(1, 0));
+        float roll = 0.0f;
+        float pitch = 0.0f;
+        float yaw = 0.0f;
+        if (sy > 1e-6f)
+        {
+            roll = std::atan2(R(2, 1), R(2, 2));
+            pitch = std::atan2(-R(2, 0), sy);
+            yaw = std::atan2(R(1, 0), R(0, 0));
+        }
+        else
+        {
+            roll = std::atan2(-R(1, 2), R(1, 1));
+            pitch = std::atan2(-R(2, 0), sy);
+        }
+        mpRpyLabel->setText(QString("%1, %2, %3")
+                                .arg(roll * kRadToDeg, 0, 'f', 1)
+                                .arg(pitch * kRadToDeg, 0, 'f', 1)
+                                .arg(yaw * kRadToDeg, 0, 'f', 1));
+    }
+    else
+    {
+        mpPosLabel->setText(QStringLiteral("-"));
+        mpRpyLabel->setText(QStringLiteral("-"));
+    }
+
+    // 仅在状态消息变化时更新，避免周期刷新覆盖控制按钮提示
+    if (!telemetry.msStatusMessage.empty() &&
+        telemetry.msStatusMessage != msLastStatusMessage)
+    {
+        msLastStatusMessage = telemetry.msStatusMessage;
+        statusBar()->showMessage(QString::fromStdString(msLastStatusMessage));
     }
 }
 
-void MainWindow::onStartClicked()
+void Viewer::OnStartClicked()
 {
-    auto cb = m_bridge->GetCallbacks();
-    if (cb.onStart)
+    if (!mpBridge)
     {
-        cb.onStart();
+        std::cerr << "[ERROR][Viewer] Cannot start: bridge is null." << std::endl;
+        statusBar()->showMessage(QStringLiteral("Error: visual bridge is null"));
+        return;
+    }
+
+    const ControlCallbacks cb = mpBridge->GetCallbacks();
+    if (cb.mOnStart)
+    {
+        cb.mOnStart();
         statusBar()->showMessage(QStringLiteral("Running (Mono-IMU)"));
     }
     else
@@ -432,12 +513,19 @@ void MainWindow::onStartClicked()
     }
 }
 
-void MainWindow::onPauseClicked()
+void Viewer::OnPauseClicked()
 {
-    auto cb = m_bridge->GetCallbacks();
-    if (cb.onPause)
+    if (!mpBridge)
     {
-        cb.onPause();
+        std::cerr << "[ERROR][Viewer] Cannot pause: bridge is null." << std::endl;
+        statusBar()->showMessage(QStringLiteral("Error: visual bridge is null"));
+        return;
+    }
+
+    const ControlCallbacks cb = mpBridge->GetCallbacks();
+    if (cb.mOnPause)
+    {
+        cb.mOnPause();
         statusBar()->showMessage(QStringLiteral("Paused"));
     }
     else
@@ -446,26 +534,48 @@ void MainWindow::onPauseClicked()
     }
 }
 
-void MainWindow::onResetClicked()
+void Viewer::OnResetClicked()
 {
-    m_bridge->Clear();
-    m_mapWidget->ClearData();
-    m_imageWidget->Clear();
-
-    auto cb = m_bridge->GetCallbacks();
-    if (cb.onReset)
+    // 先通知后台置位重置请求，再递增代际并清理缓冲，防止在途旧帧闪回
+    if (mpBridge)
     {
-        cb.onReset();
+        const ControlCallbacks cb = mpBridge->GetCallbacks();
+        if (cb.mOnReset)
+        {
+            cb.mOnReset();
+        }
+        mpBridge->Clear();
+    }
+    else
+    {
+        std::cerr << "[ERROR][Viewer] Cannot reset bridge: bridge is null." << std::endl;
+    }
+
+    msLastStatusMessage.clear();
+    if (mpMapWidget)
+    {
+        mpMapWidget->ClearData();
+    }
+    if (mpImageWidget)
+    {
+        mpImageWidget->Clear();
     }
     statusBar()->showMessage(QStringLiteral("Map Reset"));
 }
 
-void MainWindow::onStepClicked()
+void Viewer::OnStepClicked()
 {
-    auto cb = m_bridge->GetCallbacks();
-    if (cb.onStep)
+    if (!mpBridge)
     {
-        cb.onStep();
+        std::cerr << "[ERROR][Viewer] Cannot step: bridge is null." << std::endl;
+        statusBar()->showMessage(QStringLiteral("Error: visual bridge is null"));
+        return;
+    }
+
+    const ControlCallbacks cb = mpBridge->GetCallbacks();
+    if (cb.mOnStep)
+    {
+        cb.mOnStep();
         statusBar()->showMessage(QStringLiteral("Stepped 1 frame (paused)"));
     }
     else
@@ -474,16 +584,19 @@ void MainWindow::onStepClicked()
     }
 }
 
-void MainWindow::closeEvent(QCloseEvent *event)
+void Viewer::closeEvent(QCloseEvent* event)
 {
-    if (m_timer)
+    if (mpTimer != nullptr)
     {
-        m_timer->stop();
+        mpTimer->stop();
     }
-    auto cb = m_bridge->GetCallbacks();
-    if (cb.onStop)
+    if (mpBridge)
     {
-        cb.onStop();
+        const ControlCallbacks cb = mpBridge->GetCallbacks();
+        if (cb.mOnStop)
+        {
+            cb.mOnStop();
+        }
     }
     QMainWindow::closeEvent(event);
 }

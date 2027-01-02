@@ -24,10 +24,12 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -414,7 +416,7 @@ static bool RunDatasetLoop(System& slam,
                            PlaybackControl* control
 #ifdef USE_QT_GUI
                            ,
-                           const std::shared_ptr<VioAdapter>& adapter,
+                           const std::shared_ptr<ViewerAdapter>& adapter,
                            const std::shared_ptr<VisualDataBridge>& bridge
 #endif
 )
@@ -461,6 +463,10 @@ static bool RunDatasetLoop(System& slam,
                 continue;
             }
         }
+
+#ifdef USE_QT_GUI
+        const std::uint64_t frameEpoch = bridge ? bridge->GetResetEpoch() : 0;
+#endif
 
         cv::Mat image = cv::imread(imageFiles[imageIndex], cv::IMREAD_GRAYSCALE);
         if (image.empty())
@@ -532,7 +538,9 @@ static bool RunDatasetLoop(System& slam,
                 0,
                 0,
                 0,
-                0);
+                0,
+                Eigen::Vector3f::Zero(),
+                bridge ? std::optional<std::uint64_t>(frameEpoch) : std::nullopt);
         }
 #else
         (void)Tcw;
@@ -669,16 +677,16 @@ int main(int argc, char** argv)
             : 1.0f;
 
     CameraFrustumConfig frustumConfig;
-    frustumConfig.fx = static_cast<float>(cam.mFx) * frustumScale;
-    frustumConfig.fy = static_cast<float>(cam.mFy) * frustumScale;
-    frustumConfig.cx = static_cast<float>(cam.mCx) * frustumScale;
-    frustumConfig.cy = static_cast<float>(cam.mCy) * frustumScale;
-    frustumConfig.width =
+    frustumConfig.mfFx = static_cast<float>(cam.mFx) * frustumScale;
+    frustumConfig.mfFy = static_cast<float>(cam.mFy) * frustumScale;
+    frustumConfig.mfCx = static_cast<float>(cam.mCx) * frustumScale;
+    frustumConfig.mfCy = static_cast<float>(cam.mCy) * frustumScale;
+    frustumConfig.mnWidth =
         static_cast<int>(std::lround(static_cast<float>(settings->GetWidth()) * frustumScale));
-    frustumConfig.height =
+    frustumConfig.mnHeight =
         static_cast<int>(std::lround(static_cast<float>(settings->GetHeight()) * frustumScale));
-    frustumConfig.keyFrameSize = viewer.mfKeyFrameSize;
-    frustumConfig.cameraSize = viewer.mfCameraSize;
+    frustumConfig.mfKeyFrameSize = viewer.mfKeyFrameSize;
+    frustumConfig.mfCameraSize = viewer.mfCameraSize;
 
     if (!frustumConfig.IsValid())
     {
@@ -703,33 +711,33 @@ int main(int argc, char** argv)
     QApplication app(argc, argv);
 
     auto bridge = std::make_shared<VisualDataBridge>();
-    auto adapter = std::make_shared<VioAdapter>(bridge);
+    auto adapter = std::make_shared<ViewerAdapter>(bridge);
     auto control = std::make_shared<PlaybackControl>();
 
     // 按值捕获 shared_ptr，避免 bridge 生命周期长于栈变量引发悬空引用
     ControlCallbacks callbacks;
-    callbacks.onStart = [control]()
+    callbacks.mOnStart = [control]()
     {
         control->mbStepRequested = false;
         control->mbPaused = false;
     };
-    callbacks.onPause = [control]()
+    callbacks.mOnPause = [control]()
     {
         control->mbPaused = true;
         control->mbStepRequested = false;
     };
-    callbacks.onStep = [control]()
+    callbacks.mOnStep = [control]()
     {
         control->mbPaused = true;
         control->mbStepRequested = true;
     };
-    callbacks.onReset = [control]()
+    callbacks.mOnReset = [control]()
     {
         control->mbStepRequested = false;
         control->mbRestartRequested = true;
         control->mbPaused = false;
     };
-    callbacks.onStop = [control]()
+    callbacks.mOnStop = [control]()
     {
         control->mbStopRequested = true;
         control->mbStepRequested = false;
@@ -737,7 +745,7 @@ int main(int argc, char** argv)
     };
     bridge->SetCallbacks(callbacks);
 
-    MainWindow window(bridge, frustumConfig);
+    Viewer window(bridge, frustumConfig);
     window.show();
 
     std::atomic<bool> isLoopOk{true};

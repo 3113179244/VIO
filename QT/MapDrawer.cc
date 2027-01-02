@@ -1,22 +1,48 @@
 #include "MapDrawer.h"
 
 #include <QMouseEvent>
+#include <QOpenGLContext>
 #include <QWheelEvent>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <algorithm>
-#include <cmath>
-#include <cstddef>
 #include <iostream>
-#ifndef GL_PROGRAM_POINT_SIZE
-#define GL_PROGRAM_POINT_SIZE 0x8642
-#endif
 
 static constexpr float kDegToRad = 0.017453292519943295f;
+static constexpr float kPerspectiveFovDeg = 45.0f;
+static constexpr float kNearClipPlane = 0.05f;
+static constexpr float kFarClipPlane = 500.0f;
+static constexpr int kGridHalfCells = 15;
+static constexpr int kGridMajorStep = 5;
+static constexpr float kWorldAxesLength = 1.2f;
+static constexpr float kCameraAxesLengthScale = 1.5f;
+static constexpr float kGridLineWidth = 1.0f;
+static constexpr float kAxesLineWidth = 2.0f;
+static constexpr float kKeyFrameLineWidth = 1.0f;
+static constexpr float kTrajectoryLineWidth = 2.5f;
+static constexpr float kCameraLineWidth = 2.5f;
+static constexpr float kOrbitSensitivityDegPerPx = 0.4f;
+static constexpr float kPanScaleFactor = 0.0018f;
+static constexpr float kWheelZoomBase = 0.88f;
+static constexpr float kWheelDegreesPerStep = 120.0f;
+static constexpr float kMinPitchDeg = -89.0f;
+static constexpr float kMaxPitchDeg = 89.0f;
+static constexpr float kMinDistance = 0.5f;
+static constexpr float kMaxDistance = 200.0f;
+static constexpr float kMinPointSizePx = 1.0f;
+static constexpr float kMaxPointSizePx = 12.0f;
+static constexpr float kFollowKeepRatio = 0.85f;
+static constexpr float kFollowBlendRatio = 0.15f;
+static constexpr float kMinHeightSpan = 1e-3f;
 
-static inline QPoint getMousePos(const QMouseEvent* event) {
+/**
+ * @brief 兼容 Qt5 与 Qt6 获取鼠标事件在控件坐标系内的像素位置。
+ * @param event 鼠标事件对象指针。
+ * @return 控件坐标系下的整数像素坐标（pixel）。
+ */
+static inline QPoint GetMousePos(const QMouseEvent* event)
+{
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     return event->position().toPoint();
 #else
@@ -24,8 +50,8 @@ static inline QPoint getMousePos(const QMouseEvent* event) {
 #endif
 }
 
-static const char* kVertexShaderSrc = R"(
-#version 330 core
+// #version 指令必须位于首行，避免严格驱动拒绝前置空行
+static constexpr const char* kVertexShaderSrc = R"(#version 330 core
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aColor;
 uniform mat4 uMVP;
@@ -38,8 +64,7 @@ void main() {
 }
 )";
 
-static const char* kFragmentShaderSrc = R"(
-#version 330 core
+static constexpr const char* kFragmentShaderSrc = R"(#version 330 core
 in vec3 vColor;
 out vec4 FragColor;
 void main() {
@@ -47,117 +72,226 @@ void main() {
 }
 )";
 
-MapGLWidget::MapGLWidget(const CameraFrustumConfig& frustumConfig,
-                         QWidget* parent)
+MapDrawer::MapDrawer(const CameraFrustumConfig& frustumConfig,
+                     QWidget* parent)
     : QOpenGLWidget(parent),
-      m_frustumConfig(frustumConfig) {
+      mFrustumConfig(frustumConfig)
+{
     setMinimumSize(640, 480);
     setFocusPolicy(Qt::StrongFocus);
 
-    if (!m_frustumConfig.IsValid()) {
-        std::cerr << "[MapGLWidget] Invalid CameraFrustumConfig, "
+    if (!mFrustumConfig.IsValid())
+    {
+        std::cerr << "[WARN][MapDrawer] Invalid CameraFrustumConfig, "
                      "frustum rendering disabled." << std::endl;
     }
 }
 
-MapGLWidget::~MapGLWidget() {
-    if (!m_glInitialized) {
-        return;
-    }
-    makeCurrent();
-    m_gridVbo.destroy();   m_gridVao.destroy();
-    m_axesVbo.destroy();   m_axesVao.destroy();
-    m_pointsVbo.destroy(); m_pointsVao.destroy();
-    m_kfVbo.destroy();     m_kfVao.destroy();
-    m_trajVbo.destroy();   m_trajVao.destroy();
-    m_camVbo.destroy();    m_camVao.destroy();
-    doneCurrent();
+MapDrawer::~MapDrawer()
+{
+    CleanupGL();
 }
 
-void MapGLWidget::initializeGL() {
-    initializeOpenGLFunctions();
+void MapDrawer::CleanupGL()
+{
+    if (!mbGlInitialized && !mbShaderReady)
+    {
+        return;
+    }
+
+    QOpenGLContext* glContext = context();
+    if (glContext == nullptr || !glContext->isValid())
+    {
+        mbGlInitialized = false;
+        mbShaderReady = false;
+        return;
+    }
+
+    makeCurrent();
+    if (mGridVbo.isCreated())   mGridVbo.destroy();
+    if (mGridVao.isCreated())   mGridVao.destroy();
+    if (mAxesVbo.isCreated())   mAxesVbo.destroy();
+    if (mAxesVao.isCreated())   mAxesVao.destroy();
+    if (mPointsVbo.isCreated()) mPointsVbo.destroy();
+    if (mPointsVao.isCreated()) mPointsVao.destroy();
+    if (mKfVbo.isCreated())     mKfVbo.destroy();
+    if (mKfVao.isCreated())     mKfVao.destroy();
+    if (mTrajVbo.isCreated())   mTrajVbo.destroy();
+    if (mTrajVao.isCreated())   mTrajVao.destroy();
+    if (mCamVbo.isCreated())    mCamVbo.destroy();
+    if (mCamVao.isCreated())    mCamVao.destroy();
+    mShader.release();
+    mShader.removeAllShaders();
+    doneCurrent();
+
+    mbGlInitialized = false;
+    mbShaderReady = false;
+}
+
+void MapDrawer::initializeGL()
+{
+    if (!initializeOpenGLFunctions())
+    {
+        std::cerr << "[ERROR][MapDrawer] Failed to initialize OpenGL 3.3 Core functions."
+                  << std::endl;
+        return;
+    }
+
+    if (context() != nullptr)
+    {
+        connect(context(), &QOpenGLContext::aboutToBeDestroyed,
+                this, &MapDrawer::CleanupGL, Qt::UniqueConnection);
+    }
+
     glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_PROGRAM_POINT_SIZE);
 
     GLfloat lineRange[2] = {1.0f, 1.0f};
     glGetFloatv(GL_ALIASED_LINE_WIDTH_RANGE, lineRange);
-    m_maxLineWidth = std::max(1.0f, lineRange[1]);
+    mfMaxLineWidth = std::max(1.0f, lineRange[1]);
 
-    m_shader.addShaderFromSourceCode(QOpenGLShader::Vertex, kVertexShaderSrc);
-    m_shader.addShaderFromSourceCode(QOpenGLShader::Fragment, kFragmentShaderSrc);
-    m_shader.link();
+    mShader.removeAllShaders();
+    mbShaderReady = false;
+    mbBindErrorLogged = false;
+
+    if (!mShader.addShaderFromSourceCode(QOpenGLShader::Vertex, kVertexShaderSrc))
+    {
+        std::cerr << "[ERROR][MapDrawer] Failed to compile vertex shader: "
+                  << mShader.log().toStdString() << std::endl;
+        return;
+    }
+
+    if (!mShader.addShaderFromSourceCode(QOpenGLShader::Fragment, kFragmentShaderSrc))
+    {
+        std::cerr << "[ERROR][MapDrawer] Failed to compile fragment shader: "
+                  << mShader.log().toStdString() << std::endl;
+        mShader.removeAllShaders();
+        return;
+    }
+
+    if (!mShader.link())
+    {
+        std::cerr << "[ERROR][MapDrawer] Failed to link shader program: "
+                  << mShader.log().toStdString() << std::endl;
+        mShader.removeAllShaders();
+        return;
+    }
 
     auto initPair = [](QOpenGLVertexArrayObject& vao,
                        QOpenGLBuffer& vbo,
-                       QOpenGLBuffer::UsagePattern usage) {
-        vao.create();
-        vbo.create();
+                       QOpenGLBuffer::UsagePattern usage) -> bool
+    {
+        if (!vao.create())
+        {
+            return false;
+        }
+        if (!vbo.create())
+        {
+            vao.destroy();
+            return false;
+        }
         vbo.setUsagePattern(usage);
+        return true;
     };
 
-    initPair(m_gridVao,   m_gridVbo,   QOpenGLBuffer::StaticDraw);
-    initPair(m_axesVao,   m_axesVbo,   QOpenGLBuffer::StaticDraw);
-    initPair(m_pointsVao, m_pointsVbo, QOpenGLBuffer::DynamicDraw);
-    initPair(m_kfVao,     m_kfVbo,     QOpenGLBuffer::DynamicDraw);
-    initPair(m_trajVao,   m_trajVbo,   QOpenGLBuffer::DynamicDraw);
-    initPair(m_camVao,    m_camVbo,    QOpenGLBuffer::DynamicDraw);
+    const bool createdAll =
+        initPair(mGridVao,   mGridVbo,   QOpenGLBuffer::StaticDraw) &&
+        initPair(mAxesVao,   mAxesVbo,   QOpenGLBuffer::StaticDraw) &&
+        initPair(mPointsVao, mPointsVbo, QOpenGLBuffer::DynamicDraw) &&
+        initPair(mKfVao,     mKfVbo,     QOpenGLBuffer::DynamicDraw) &&
+        initPair(mTrajVao,   mTrajVbo,   QOpenGLBuffer::DynamicDraw) &&
+        initPair(mCamVao,    mCamVbo,    QOpenGLBuffer::DynamicDraw);
 
-    m_glInitialized = true;
-    m_staticDirty = true;
-    m_dynamicDirty = true;
-    m_camDirty = true;
+    if (!createdAll)
+    {
+        std::cerr << "[ERROR][MapDrawer] Failed to create OpenGL VAO/VBO resources."
+                  << std::endl;
+        mbGlInitialized = true;
+        CleanupGL();
+        return;
+    }
+
+    mbShaderReady = true;
+    mbGlInitialized = true;
+    mbStaticDirty = true;
+    mbMapDirty = true;
+    mbTrajDirty = true;
+    mbCamDirty = true;
 }
 
-void MapGLWidget::resizeGL(int w, int h) {
-    const float aspect = static_cast<float>(w) /
-                         static_cast<float>(std::max(1, h));
-    m_projection.setToIdentity();
-    m_projection.perspective(45.0f, aspect, 0.05f, 500.0f);
+void MapDrawer::resizeGL(int w, int h)
+{
+    const float safeW = static_cast<float>(std::max(1, w));
+    const float safeH = static_cast<float>(std::max(1, h));
+    const float aspect = safeW / safeH;
+
+    mProjection.setToIdentity();
+    mProjection.perspective(kPerspectiveFovDeg, aspect, kNearClipPlane, kFarClipPlane);
 }
 
-void MapGLWidget::paintGL() {
-    if (!m_glInitialized) {
+void MapDrawer::paintGL()
+{
+    if (!mbGlInitialized || !mbShaderReady)
+    {
         return;
     }
 
     const qreal dpr = devicePixelRatioF();
-    glViewport(0, 0,
-               static_cast<int>(width() * dpr),
-               static_cast<int>(height() * dpr));
+    const int viewportW = std::max(1, static_cast<int>(std::lround(static_cast<qreal>(width()) * dpr)));
+    const int viewportH = std::max(1, static_cast<int>(std::lround(static_cast<qreal>(height()) * dpr)));
+    glViewport(0, 0, viewportW, viewportH);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-    if (!m_shader.bind()) {
+    if (!mShader.bind())
+    {
+        if (!mbBindErrorLogged)
+        {
+            std::cerr << "[ERROR][MapDrawer] Failed to bind shader program: "
+                      << mShader.log().toStdString() << std::endl;
+            mbBindErrorLogged = true;
+        }
         return;
     }
+    mbBindErrorLogged = false;
 
-    if (m_staticDirty) {
-        rebuildStaticGeometry();
-        uploadBuffer(m_gridVbo, m_gridVao, m_gridVerts);
-        uploadBuffer(m_axesVbo, m_axesVao, m_axesVerts);
-        m_staticDirty = false;
+    if (mbStaticDirty)
+    {
+        RebuildStaticGeometry();
+        UploadBuffer(mGridVbo, mGridVao, mvGridVerts);
+        UploadBuffer(mAxesVbo, mAxesVao, mvAxesVerts);
+        mbStaticDirty = false;
     }
-    if (m_dynamicDirty) {
-        rebuildDynamicGeometry();
-        uploadBuffer(m_pointsVbo, m_pointsVao, m_pointVerts);
-        uploadBuffer(m_kfVbo, m_kfVao, m_kfVerts);
-        uploadBuffer(m_trajVbo, m_trajVao, m_trajVerts);
-        m_dynamicDirty = false;
+    if (mbMapDirty)
+    {
+        RebuildMapGeometry();
+        UploadBuffer(mPointsVbo, mPointsVao, mvPointVerts);
+        UploadBuffer(mKfVbo, mKfVao, mvKfVerts);
+        mbMapDirty = false;
     }
-    if (m_camDirty) {
-        rebuildCurrentCameraGeometry();
-        uploadBuffer(m_camVbo, m_camVao, m_camVerts);
-        m_camDirty = false;
+    if (mbTrajDirty)
+    {
+        RebuildTrajectoryGeometry();
+        UploadBuffer(mTrajVbo, mTrajVao, mvTrajVerts);
+        mbTrajDirty = false;
+    }
+    if (mbCamDirty)
+    {
+        RebuildCurrentCameraGeometry();
+        UploadBuffer(mCamVbo, mCamVao, mvCamVerts);
+        mbCamDirty = false;
     }
 
-    const QMatrix4x4 mvp = m_projection * computeViewMatrix();
-    m_shader.setUniformValue("uMVP", mvp);
-    m_shader.setUniformValue("uPointSize", m_pointSize);
+    const QMatrix4x4 mvp = mProjection * ComputeViewMatrix();
+    mShader.setUniformValue("uMVP", mvp);
+    mShader.setUniformValue("uPointSize", mfPointSize);
 
     auto drawBuf = [this](QOpenGLVertexArrayObject& vao,
-                      GLenum mode,
-                      size_t count) {
-        if (count == 0) {
+                          GLenum mode,
+                          std::size_t count)
+    {
+        if (count == 0)
+        {
             return;
         }
         vao.bind();
@@ -165,237 +299,336 @@ void MapGLWidget::paintGL() {
         vao.release();
     };
 
-    glLineWidth(clampLineWidth(1.0f));
-    if (m_showGrid) {
-        drawBuf(m_gridVao, GL_LINES, m_gridVerts.size());
+    // Core Profile 3.3 下多数驱动仅支持 1 px 线宽，此处通过 ClampLineWidth 自动回退
+    glLineWidth(ClampLineWidth(kGridLineWidth));
+    if (mbShowGrid)
+    {
+        drawBuf(mGridVao, GL_LINES, mvGridVerts.size());
     }
-    if (m_showAxes) {
-        glLineWidth(clampLineWidth(2.0f));
-        drawBuf(m_axesVao, GL_LINES, m_axesVerts.size());
+    if (mbShowAxes)
+    {
+        glLineWidth(ClampLineWidth(kAxesLineWidth));
+        drawBuf(mAxesVao, GL_LINES, mvAxesVerts.size());
     }
-    if (m_showMapPoints) {
-        drawBuf(m_pointsVao, GL_POINTS, m_pointVerts.size());
+    if (mbShowMapPoints)
+    {
+        drawBuf(mPointsVao, GL_POINTS, mvPointVerts.size());
     }
-    if (m_showKeyFrames) {
-        glLineWidth(clampLineWidth(1.0f));
-        drawBuf(m_kfVao, GL_LINES, m_kfVerts.size());
+    if (mbShowKeyFrames)
+    {
+        glLineWidth(ClampLineWidth(kKeyFrameLineWidth));
+        drawBuf(mKfVao, GL_LINES, mvKfVerts.size());
     }
-    if (m_showTrajectory) {
-        glLineWidth(clampLineWidth(2.5f));
-        drawBuf(m_trajVao, GL_LINE_STRIP, m_trajVerts.size());
+    if (mbShowTrajectory)
+    {
+        glLineWidth(ClampLineWidth(kTrajectoryLineWidth));
+        drawBuf(mTrajVao, GL_LINE_STRIP, mvTrajVerts.size());
     }
-    glLineWidth(clampLineWidth(2.5f));
-    drawBuf(m_camVao, GL_LINES, m_camVerts.size());
+    glLineWidth(ClampLineWidth(kCameraLineWidth));
+    drawBuf(mCamVao, GL_LINES, mvCamVerts.size());
 
-    m_shader.release();
+    mShader.release();
 }
 
-void MapGLWidget::uploadBuffer(QOpenGLBuffer& vbo,
-                               QOpenGLVertexArrayObject& vao,
-                               const std::vector<Vertex>& verts) {
+void MapDrawer::UploadBuffer(QOpenGLBuffer& vbo,
+                             QOpenGLVertexArrayObject& vao,
+                             const std::vector<Vertex>& verts)
+{
     vao.bind();
-    vbo.bind();
-    if (!verts.empty()) {
+    if (!vbo.bind())
+    {
+        vao.release();
+        return;
+    }
+
+    if (!verts.empty())
+    {
         vbo.allocate(verts.data(),
                      static_cast<int>(verts.size() * sizeof(Vertex)));
-    } else {
+    }
+    else
+    {
         vbo.allocate(nullptr, 0);
     }
-    m_shader.enableAttributeArray(0);
-    m_shader.setAttributeBuffer(0, GL_FLOAT, offsetof(Vertex, x), 3, sizeof(Vertex));
-    m_shader.enableAttributeArray(1);
-    m_shader.setAttributeBuffer(1, GL_FLOAT, offsetof(Vertex, r), 3, sizeof(Vertex));
+
+    mShader.enableAttributeArray(0);
+    mShader.setAttributeBuffer(0, GL_FLOAT, offsetof(Vertex, mfX), 3, sizeof(Vertex));
+    mShader.enableAttributeArray(1);
+    mShader.setAttributeBuffer(1, GL_FLOAT, offsetof(Vertex, mfR), 3, sizeof(Vertex));
     vbo.release();
     vao.release();
 }
 
-void MapGLWidget::UpdateMapData(const std::vector<MapPointData>& points,
-                                const std::vector<KeyFrameData>& keyFrames,
-                                const std::vector<Eigen::Vector3f>& trajectory) {
-    m_mapPoints = points;
-    m_keyFrames = keyFrames;
-    m_trajectory = trajectory;
-    m_dynamicDirty = true;
+void MapDrawer::UpdateMapData(const std::shared_ptr<const std::vector<MapPointData>>& points,
+                              const std::shared_ptr<const std::vector<KeyFrameData>>& keyFrames)
+{
+    mpMapPoints = points;
+    mpKeyFrames = keyFrames;
+    mbMapDirty = true;
     update();
 }
 
-void MapGLWidget::UpdateCurrentPose(const Eigen::Matrix4f& Twc) {
-    m_currentTwc = Twc;
-    m_camDirty = true;
+void MapDrawer::UpdateTrajectory(const std::vector<Eigen::Vector3f>& trajectory)
+{
+    mvTrajectory = trajectory;
+    mbTrajDirty = true;
+    update();
+}
 
-    if (m_followCamera) {
+void MapDrawer::UpdateCurrentPose(const Eigen::Matrix4f& Twc)
+{
+    if (!Twc.allFinite())
+    {
+        if (!mbInvalidPoseLogged)
+        {
+            std::cerr << "[WARN][MapDrawer] Ignoring non-finite camera pose Twc."
+                      << std::endl;
+            mbInvalidPoseLogged = true;
+        }
+        return;
+    }
+    mbInvalidPoseLogged = false;
+
+    mCurrentTwc = Twc;
+    mbCamDirty = true;
+
+    if (mbFollowCamera)
+    {
         const Eigen::Vector3f t = Twc.block<3, 1>(0, 3);
         const QVector3D goal(t.x(), t.y(), t.z());
-        m_target = m_target * 0.85f + goal * 0.15f;
+        mTarget = mTarget * kFollowKeepRatio + goal * kFollowBlendRatio;
     }
     update();
 }
 
-void MapGLWidget::ClearData() {
-    m_mapPoints.clear();
-    m_keyFrames.clear();
-    m_trajectory.clear();
-    m_currentTwc.setIdentity();
-    m_dynamicDirty = true;
-    m_camDirty = true;
+void MapDrawer::ClearData()
+{
+    mpMapPoints.reset();
+    mpKeyFrames.reset();
+    mvTrajectory.clear();
+    mCurrentTwc.setIdentity();
+    mbInvalidPoseLogged = false;
+    mbMapDirty = true;
+    mbTrajDirty = true;
+    mbCamDirty = true;
     update();
 }
 
-void MapGLWidget::SetShowGrid(bool show)       { m_showGrid = show; update(); }
-void MapGLWidget::SetShowAxes(bool show)       { m_showAxes = show; update(); }
-void MapGLWidget::SetShowTrajectory(bool show) { m_showTrajectory = show; update(); }
-void MapGLWidget::SetShowKeyFrames(bool show)  { m_showKeyFrames = show; update(); }
-void MapGLWidget::SetShowMapPoints(bool show)  { m_showMapPoints = show; update(); }
-void MapGLWidget::SetFollowCamera(bool follow) { m_followCamera = follow; update(); }
+void MapDrawer::SetShowGrid(bool isVisible)       { mbShowGrid = isVisible; update(); }
+void MapDrawer::SetShowAxes(bool isVisible)       { mbShowAxes = isVisible; update(); }
+void MapDrawer::SetShowTrajectory(bool isVisible) { mbShowTrajectory = isVisible; update(); }
+void MapDrawer::SetShowKeyFrames(bool isVisible)  { mbShowKeyFrames = isVisible; update(); }
+void MapDrawer::SetShowMapPoints(bool isVisible)  { mbShowMapPoints = isVisible; update(); }
 
-void MapGLWidget::SetZUpWorld(bool zUp) {
-    m_zUpWorld = zUp;
-    m_staticDirty = true;
-    m_dynamicDirty = true;
+void MapDrawer::SetFollowCamera(bool enableFollow)
+{
+    if (mbFollowCamera == enableFollow)
+    {
+        return;
+    }
+    mbFollowCamera = enableFollow;
+    emit FollowCameraChanged(mbFollowCamera);
     update();
 }
 
-void MapGLWidget::SetPointSize(float sizePx) {
-    m_pointSize = std::clamp(sizePx, 1.0f, 12.0f);
+void MapDrawer::SetZUpWorld(bool useZUp)
+{
+    mbZUpWorld = useZUp;
+    mbStaticDirty = true;
+    mbMapDirty = true;
     update();
 }
 
-void MapGLWidget::ApplyViewPreset(ViewPreset preset) {
-    m_followCamera = false;
-    switch (preset) {
+void MapDrawer::SetPointSize(float sizePx)
+{
+    mfPointSize = std::clamp(sizePx, kMinPointSizePx, kMaxPointSizePx);
+    update();
+}
+
+void MapDrawer::ApplyViewPreset(ViewPreset preset)
+{
+    const bool wasFollowing = mbFollowCamera;
+    mbFollowCamera = false;
+
+    switch (preset)
+    {
         case ViewPreset::Top:
-            m_yawDeg = 0.0f;
-            m_pitchDeg = 88.0f;
-            m_distance = 18.0f;
+            mfYawDeg = 0.0f;
+            mfPitchDeg = 88.0f;
+            mfDistance = 18.0f;
             break;
         case ViewPreset::Front:
-            m_yawDeg = -90.0f;
-            m_pitchDeg = 5.0f;
-            m_distance = 14.0f;
+            mfYawDeg = -90.0f;
+            mfPitchDeg = 5.0f;
+            mfDistance = 14.0f;
             break;
         case ViewPreset::Side:
-            m_yawDeg = 0.0f;
-            m_pitchDeg = 5.0f;
-            m_distance = 14.0f;
+            mfYawDeg = 0.0f;
+            mfPitchDeg = 5.0f;
+            mfDistance = 14.0f;
             break;
         case ViewPreset::Perspective:
         default:
-            m_target = QVector3D(0.0f, 0.0f, m_zUpWorld ? 0.5f : 0.0f);
-            m_yawDeg = -45.0f;
-            m_pitchDeg = 32.0f;
-            m_distance = 14.0f;
+            mTarget = QVector3D(0.0f, 0.0f, mbZUpWorld ? 0.5f : 0.0f);
+            mfYawDeg = -45.0f;
+            mfPitchDeg = 32.0f;
+            mfDistance = 14.0f;
             break;
+    }
+
+    if (wasFollowing)
+    {
+        emit FollowCameraChanged(false);
     }
     update();
 }
 
-void MapGLWidget::rebuildStaticGeometry() {
-    m_gridVerts.clear();
-    m_axesVerts.clear();
+void MapDrawer::RebuildStaticGeometry()
+{
+    mvGridVerts.clear();
+    mvAxesVerts.clear();
 
     const Eigen::Vector3f gridColor(0.86f, 0.88f, 0.91f);
     const Eigen::Vector3f majorColor(0.72f, 0.76f, 0.82f);
-    constexpr int kHalfCells = 15;
+    constexpr float kHalfSpan = static_cast<float>(kGridHalfCells);
 
-    for (int i = -kHalfCells; i <= kHalfCells; ++i) {
+    for (int i = -kGridHalfCells; i <= kGridHalfCells; ++i)
+    {
         const float f = static_cast<float>(i);
-        const Eigen::Vector3f col = (i % 5 == 0) ? majorColor : gridColor;
-        if (m_zUpWorld) {
-            appendLine(m_gridVerts, {f, -kHalfCells, 0.0f}, {f, kHalfCells, 0.0f}, col);
-            appendLine(m_gridVerts, {-kHalfCells, f, 0.0f}, {kHalfCells, f, 0.0f}, col);
-        } else {
-            appendLine(m_gridVerts, {f, 0.0f, -kHalfCells}, {f, 0.0f, kHalfCells}, col);
-            appendLine(m_gridVerts, {-kHalfCells, 0.0f, f}, {kHalfCells, 0.0f, f}, col);
+        const Eigen::Vector3f col = (i % kGridMajorStep == 0) ? majorColor : gridColor;
+        if (mbZUpWorld)
+        {
+            AppendLine(mvGridVerts, {f, -kHalfSpan, 0.0f}, {f, kHalfSpan, 0.0f}, col);
+            AppendLine(mvGridVerts, {-kHalfSpan, f, 0.0f}, {kHalfSpan, f, 0.0f}, col);
+        }
+        else
+        {
+            AppendLine(mvGridVerts, {f, 0.0f, -kHalfSpan}, {f, 0.0f, kHalfSpan}, col);
+            AppendLine(mvGridVerts, {-kHalfSpan, 0.0f, f}, {kHalfSpan, 0.0f, f}, col);
         }
     }
 
-    appendLine(m_axesVerts, {0, 0, 0}, {1.2f, 0, 0}, {0.88f, 0.18f, 0.18f});
-    appendLine(m_axesVerts, {0, 0, 0}, {0, 1.2f, 0}, {0.12f, 0.65f, 0.22f});
-    appendLine(m_axesVerts, {0, 0, 0}, {0, 0, 1.2f}, {0.14f, 0.40f, 0.88f});
+    AppendLine(mvAxesVerts, {0.0f, 0.0f, 0.0f}, {kWorldAxesLength, 0.0f, 0.0f}, {0.88f, 0.18f, 0.18f});
+    AppendLine(mvAxesVerts, {0.0f, 0.0f, 0.0f}, {0.0f, kWorldAxesLength, 0.0f}, {0.12f, 0.65f, 0.22f});
+    AppendLine(mvAxesVerts, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, kWorldAxesLength}, {0.14f, 0.40f, 0.88f});
 }
 
-void MapGLWidget::rebuildDynamicGeometry() {
-    m_pointVerts.clear();
-    m_pointVerts.reserve(m_mapPoints.size());
+void MapDrawer::RebuildMapGeometry()
+{
+    mvPointVerts.clear();
+    if (mpMapPoints && !mpMapPoints->empty())
+    {
+        mvPointVerts.reserve(mpMapPoints->size());
 
-    float minH = 1e9f;
-    float maxH = -1e9f;
-    for (const auto& mp : m_mapPoints) {
-        const float h = m_zUpWorld ? mp.pos.z() : -mp.pos.y();
-        minH = std::min(minH, h);
-        maxH = std::max(maxH, h);
-    }
-    if (minH > maxH) {
-        minH = 0.0f;
-        maxH = 1.0f;
+        float minH = 1e9f;
+        float maxH = -1e9f;
+        for (const MapPointData& mp : *mpMapPoints)
+        {
+            if (!mp.mPos.allFinite())
+            {
+                continue;
+            }
+            const float h = mbZUpWorld ? mp.mPos.z() : -mp.mPos.y();
+            minH = std::min(minH, h);
+            maxH = std::max(maxH, h);
+        }
+        if (minH > maxH)
+        {
+            minH = 0.0f;
+            maxH = 1.0f;
+        }
+
+        const Eigen::Vector3f refColor(0.88f, 0.12f, 0.16f);
+        for (const MapPointData& mp : *mpMapPoints)
+        {
+            if (!mp.mPos.allFinite())
+            {
+                continue;
+            }
+            const Eigen::Vector3f c = mp.mbIsReference
+                ? refColor
+                : HeightColor(mbZUpWorld ? mp.mPos.z() : -mp.mPos.y(), minH, maxH);
+            mvPointVerts.push_back({mp.mPos.x(), mp.mPos.y(), mp.mPos.z(),
+                                    c.x(), c.y(), c.z()});
+        }
     }
 
-    const Eigen::Vector3f refColor(0.88f, 0.12f, 0.16f);
-    for (const auto& mp : m_mapPoints) {
-        const Eigen::Vector3f c = mp.isReference
-            ? refColor
-            : heightColor(m_zUpWorld ? mp.pos.z() : -mp.pos.y(), minH, maxH);
-        m_pointVerts.push_back({mp.pos.x(), mp.pos.y(), mp.pos.z(),
-                                c.x(), c.y(), c.z()});
-    }
-
-    m_kfVerts.clear();
-    if (m_frustumConfig.IsValid()) {
-        m_kfVerts.reserve(m_keyFrames.size() * 16);
-        for (const auto& kf : m_keyFrames) {
-            const Eigen::Vector3f col = kf.isCurrentMap
+    mvKfVerts.clear();
+    if (mFrustumConfig.IsValid() && mpKeyFrames && !mpKeyFrames->empty())
+    {
+        mvKfVerts.reserve(mpKeyFrames->size() * 16);
+        for (const KeyFrameData& kf : *mpKeyFrames)
+        {
+            if (!kf.mTwc.allFinite())
+            {
+                continue;
+            }
+            const Eigen::Vector3f col = kf.mbIsCurrentMap
                 ? Eigen::Vector3f(0.12f, 0.44f, 0.82f)
                 : Eigen::Vector3f(0.55f, 0.59f, 0.65f);
-            appendFrustum(m_kfVerts, kf.Twc, m_frustumConfig,
-                          m_frustumConfig.keyFrameSize, col);
+            AppendFrustum(mvKfVerts, kf.mTwc, mFrustumConfig,
+                          mFrustumConfig.mfKeyFrameSize, col);
         }
-    }
-
-    m_trajVerts.clear();
-    m_trajVerts.reserve(m_trajectory.size());
-    for (const auto& p : m_trajectory) {
-        m_trajVerts.push_back({p.x(), p.y(), p.z(), 0.06f, 0.64f, 0.26f});
     }
 }
 
-void MapGLWidget::rebuildCurrentCameraGeometry() {
-    m_camVerts.clear();
-    if (!m_frustumConfig.IsValid()) {
+void MapDrawer::RebuildTrajectoryGeometry()
+{
+    mvTrajVerts.clear();
+    mvTrajVerts.reserve(mvTrajectory.size());
+    for (const Eigen::Vector3f& p : mvTrajectory)
+    {
+        if (!p.allFinite())
+        {
+            continue;
+        }
+        mvTrajVerts.push_back({p.x(), p.y(), p.z(), 0.06f, 0.64f, 0.26f});
+    }
+}
+
+void MapDrawer::RebuildCurrentCameraGeometry()
+{
+    mvCamVerts.clear();
+    if (!mFrustumConfig.IsValid() || !mCurrentTwc.allFinite())
+    {
         return;
     }
 
-    appendFrustum(m_camVerts, m_currentTwc, m_frustumConfig,
-                  m_frustumConfig.cameraSize, {0.86f, 0.08f, 0.52f});
+    AppendFrustum(mvCamVerts, mCurrentTwc, mFrustumConfig,
+                  mFrustumConfig.mfCameraSize, {0.86f, 0.08f, 0.52f});
 
-    const Eigen::Vector3f o = m_currentTwc.block<3, 1>(0, 3);
-    const Eigen::Matrix3f R = m_currentTwc.block<3, 3>(0, 0);
-    const float L = m_frustumConfig.cameraSize * 1.5f;
-    appendLine(m_camVerts, o, o + R.col(0) * L, {0.88f, 0.18f, 0.18f});
-    appendLine(m_camVerts, o, o + R.col(1) * L, {0.12f, 0.65f, 0.22f});
-    appendLine(m_camVerts, o, o + R.col(2) * L, {0.14f, 0.40f, 0.88f});
+    const Eigen::Vector3f o = mCurrentTwc.block<3, 1>(0, 3);
+    const Eigen::Matrix3f R = mCurrentTwc.block<3, 3>(0, 0);
+    const float L = mFrustumConfig.mfCameraSize * kCameraAxesLengthScale;
+    AppendLine(mvCamVerts, o, o + R.col(0) * L, {0.88f, 0.18f, 0.18f});
+    AppendLine(mvCamVerts, o, o + R.col(1) * L, {0.12f, 0.65f, 0.22f});
+    AppendLine(mvCamVerts, o, o + R.col(2) * L, {0.14f, 0.40f, 0.88f});
 }
 
-void MapGLWidget::appendLine(std::vector<Vertex>& out,
-                             const Eigen::Vector3f& a,
-                             const Eigen::Vector3f& b,
-                             const Eigen::Vector3f& color) {
+void MapDrawer::AppendLine(std::vector<Vertex>& out,
+                           const Eigen::Vector3f& a,
+                           const Eigen::Vector3f& b,
+                           const Eigen::Vector3f& color)
+{
     out.push_back({a.x(), a.y(), a.z(), color.x(), color.y(), color.z()});
     out.push_back({b.x(), b.y(), b.z(), color.x(), color.y(), color.z()});
 }
 
-void MapGLWidget::appendFrustum(std::vector<Vertex>& out,
-                                const Eigen::Matrix4f& Twc,
-                                const CameraFrustumConfig& config,
-                                float depth,
-                                const Eigen::Vector3f& color) {
-    const float xMin = -config.cx / config.fx * depth;
-    const float xMax = (static_cast<float>(config.width) - config.cx) / config.fx * depth;
-    const float yMin = -config.cy / config.fy * depth;
-    const float yMax = (static_cast<float>(config.height) - config.cy) / config.fy * depth;
+void MapDrawer::AppendFrustum(std::vector<Vertex>& out,
+                              const Eigen::Matrix4f& Twc,
+                              const CameraFrustumConfig& config,
+                              float depth,
+                              const Eigen::Vector3f& color)
+{
+    const float xMin = -config.mfCx / config.mfFx * depth;
+    const float xMax = (static_cast<float>(config.mnWidth) - config.mfCx) / config.mfFx * depth;
+    const float yMin = -config.mfCy / config.mfFy * depth;
+    const float yMax = (static_cast<float>(config.mnHeight) - config.mfCy) / config.mfFy * depth;
 
     const Eigen::Matrix3f R = Twc.block<3, 3>(0, 0);
     const Eigen::Vector3f t = Twc.block<3, 1>(0, 3);
-    auto xf = [&](float x, float y, float z) -> Eigen::Vector3f {
+    auto xf = [&](float x, float y, float z) -> Eigen::Vector3f
+    {
         return R * Eigen::Vector3f(x, y, z) + t;
     };
 
@@ -405,20 +638,22 @@ void MapGLWidget::appendFrustum(std::vector<Vertex>& out,
     const Eigen::Vector3f br = xf(xMax, yMax, depth);
     const Eigen::Vector3f bl = xf(xMin, yMax, depth);
 
-    appendLine(out, o, tl, color);
-    appendLine(out, o, tr, color);
-    appendLine(out, o, br, color);
-    appendLine(out, o, bl, color);
-    appendLine(out, tl, tr, color);
-    appendLine(out, tr, br, color);
-    appendLine(out, br, bl, color);
-    appendLine(out, bl, tl, color);
+    AppendLine(out, o, tl, color);
+    AppendLine(out, o, tr, color);
+    AppendLine(out, o, br, color);
+    AppendLine(out, o, bl, color);
+    AppendLine(out, tl, tr, color);
+    AppendLine(out, tr, br, color);
+    AppendLine(out, br, bl, color);
+    AppendLine(out, bl, tl, color);
 }
 
-Eigen::Vector3f MapGLWidget::heightColor(float value, float minVal, float maxVal) {
-    const float span = std::max(1e-3f, maxVal - minVal);
+Eigen::Vector3f MapDrawer::HeightColor(float value, float minVal, float maxVal)
+{
+    const float span = std::max(kMinHeightSpan, maxVal - minVal);
     const float t = std::clamp((value - minVal) / span, 0.0f, 1.0f);
-    if (t < 0.5f) {
+    if (t < 0.5f)
+    {
         const float k = t * 2.0f;
         return {0.08f - 0.02f * k, 0.30f + 0.28f * k, 0.78f - 0.32f * k};
     }
@@ -426,65 +661,85 @@ Eigen::Vector3f MapGLWidget::heightColor(float value, float minVal, float maxVal
     return {0.06f + 0.76f * k, 0.58f - 0.16f * k, 0.46f - 0.38f * k};
 }
 
-QMatrix4x4 MapGLWidget::computeViewMatrix() const {
-    const float yaw = m_yawDeg * kDegToRad;
-    const float pitch = m_pitchDeg * kDegToRad;
+QMatrix4x4 MapDrawer::ComputeViewMatrix() const
+{
+    const float yaw = mfYawDeg * kDegToRad;
+    const float pitch = mfPitchDeg * kDegToRad;
 
     QVector3D offset;
     QVector3D up;
-    if (m_zUpWorld) {
+    if (mbZUpWorld)
+    {
         offset = QVector3D(
-            m_distance * std::cos(pitch) * std::cos(yaw),
-            m_distance * std::cos(pitch) * std::sin(yaw),
-            m_distance * std::sin(pitch));
+            mfDistance * std::cos(pitch) * std::cos(yaw),
+            mfDistance * std::cos(pitch) * std::sin(yaw),
+            mfDistance * std::sin(pitch));
         up = QVector3D(0.0f, 0.0f, 1.0f);
-    } else {
-        // OpenCV 视觉世界坐标系: Y 朝下
+    }
+    else
+    {
+        // OpenCV 视觉世界坐标系约定：Y 轴朝下
         offset = QVector3D(
-            m_distance * std::cos(pitch) * std::cos(yaw),
-            -m_distance * std::sin(pitch),
-            m_distance * std::cos(pitch) * std::sin(yaw));
+            mfDistance * std::cos(pitch) * std::cos(yaw),
+            -mfDistance * std::sin(pitch),
+            mfDistance * std::cos(pitch) * std::sin(yaw));
         up = QVector3D(0.0f, -1.0f, 0.0f);
     }
 
     QMatrix4x4 view;
-    view.lookAt(m_target + offset, m_target, up);
+    view.lookAt(mTarget + offset, mTarget, up);
     return view;
 }
 
-float MapGLWidget::clampLineWidth(float width) const {
-    return std::clamp(width, 1.0f, m_maxLineWidth);
+float MapDrawer::ClampLineWidth(float width) const
+{
+    return std::clamp(width, 1.0f, mfMaxLineWidth);
 }
 
-void MapGLWidget::mousePressEvent(QMouseEvent* event) {
-    m_lastMousePos = getMousePos(event);
+void MapDrawer::mousePressEvent(QMouseEvent* event)
+{
+    mLastMousePos = GetMousePos(event);
 }
 
-void MapGLWidget::mouseMoveEvent(QMouseEvent* event) {
-    const QPoint pos = getMousePos(event);
-    const QPoint delta = pos - m_lastMousePos;
-    m_lastMousePos = pos;
+void MapDrawer::mouseMoveEvent(QMouseEvent* event)
+{
+    const QPoint pos = GetMousePos(event);
+    const QPoint delta = pos - mLastMousePos;
+    mLastMousePos = pos;
 
-    if (event->buttons() & Qt::LeftButton) {
-        m_yawDeg -= delta.x() * 0.4f;
-        m_pitchDeg = std::clamp(m_pitchDeg + delta.y() * 0.4f, -89.0f, 89.0f);
+    if (event->buttons() & Qt::LeftButton)
+    {
+        mfYawDeg -= static_cast<float>(delta.x()) * kOrbitSensitivityDegPerPx;
+        mfPitchDeg = std::clamp(
+            mfPitchDeg + static_cast<float>(delta.y()) * kOrbitSensitivityDegPerPx,
+            kMinPitchDeg,
+            kMaxPitchDeg);
         update();
-    } else if (event->buttons() & (Qt::RightButton | Qt::MiddleButton)) {
-        const float panScale = m_distance * 0.0018f;
-        const QMatrix4x4 view = computeViewMatrix();
+    }
+    else if (event->buttons() & (Qt::RightButton | Qt::MiddleButton))
+    {
+        const float panScale = mfDistance * kPanScaleFactor;
+        const QMatrix4x4 view = ComputeViewMatrix();
         const QVector3D right(view(0, 0), view(0, 1), view(0, 2));
         const QVector3D up(view(1, 0), view(1, 1), view(1, 2));
-        m_target += (-right * delta.x() + up * delta.y()) * panScale;
+        mTarget += (-right * static_cast<float>(delta.x()) +
+                    up * static_cast<float>(delta.y())) * panScale;
         update();
     }
 }
 
-void MapGLWidget::mouseDoubleClickEvent(QMouseEvent*) {
+void MapDrawer::mouseDoubleClickEvent(QMouseEvent* event)
+{
+    (void)event;
     ApplyViewPreset(ViewPreset::Perspective);
 }
 
-void MapGLWidget::wheelEvent(QWheelEvent* event) {
-    const float steps = static_cast<float>(event->angleDelta().y()) / 120.0f;
-    m_distance = std::clamp(m_distance * std::pow(0.88f, steps), 0.5f, 200.0f);
+void MapDrawer::wheelEvent(QWheelEvent* event)
+{
+    const float steps = static_cast<float>(event->angleDelta().y()) / kWheelDegreesPerStep;
+    mfDistance = std::clamp(
+        mfDistance * std::pow(kWheelZoomBase, steps),
+        kMinDistance,
+        kMaxDistance);
     update();
 }
